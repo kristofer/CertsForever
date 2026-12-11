@@ -25,6 +25,10 @@ import (
 	"certsforever/internal/ratelimit"
 	"certsforever/internal/secretbox"
 	"certsforever/internal/store"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 //go:embed templates/*.html static/*
@@ -247,7 +251,9 @@ func (s *Server) routes() {
 
 // Handler returns the root handler with middleware applied.
 func (s *Server) Handler() http.Handler {
-	return obs.RequestIDMiddleware(s.logRequests(securityHeaders(s.hostRouter(s.mux))))
+	inner := obs.RequestIDMiddleware(s.logRequests(tagRoute(securityHeaders(s.hostRouter(s.mux)))))
+	return otelhttp.NewHandler(inner, "http",
+		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method }))
 }
 
 // handleReady reports whether the server can serve traffic: both database
@@ -501,4 +507,28 @@ func (s *Server) track(r *http.Request, certID string, kind store.EventKind) {
 	if err := s.store.RecordEvent(r.Context(), certID, kind, referrerHost(r)); err != nil {
 		s.log.WarnContext(r.Context(), "record event", "kind", kind, "err", err)
 	}
+}
+
+// tagRoute names the request's span and metrics after the route the mux
+// matched ("GET /c/{id}"), and replaces the span's url.path with its
+// redacted form so claim and sign-in tokens never reach the trace store.
+// Requests no route matched get no http.route, keeping metrics bounded.
+//
+// Parameters: next is the handler that routes the request. Returns the
+// wrapping handler.
+func tagRoute(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		span := trace.SpanFromContext(r.Context())
+		span.SetAttributes(attribute.String("url.path", redactPath(r.URL.Path)))
+		next.ServeHTTP(w, r)
+		route := routeOf(r)
+		if route == "" {
+			return
+		}
+		span.SetName(r.Method + " " + route)
+		span.SetAttributes(attribute.String("http.route", route))
+		if l, ok := otelhttp.LabelerFromContext(r.Context()); ok {
+			l.Add(attribute.String("http.route", route))
+		}
+	})
 }
