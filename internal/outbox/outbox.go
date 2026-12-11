@@ -189,10 +189,11 @@ func (w *Worker) deliverOne(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	ctx = deliveryContext(ctx, it)
-	ctx, span := otel.Tracer("certsforever/outbox").Start(ctx, "outbox deliver", trace.WithAttributes(
-		attribute.Int64("email.id", it.ID), attribute.String("email.template", it.Template),
-		attribute.Int("email.attempt", it.Attempts)))
+	ctx, links := deliveryContext(ctx, it)
+	ctx, span := otel.Tracer("certsforever/outbox").Start(ctx, "outbox deliver",
+		trace.WithNewRoot(), trace.WithLinks(links...), trace.WithAttributes(
+			attribute.Int64("email.id", it.ID), attribute.String("email.template", it.Template),
+			attribute.Int("email.attempt", it.Attempts)))
 	defer span.End()
 	log := w.Log.With("email_id", it.ID, "template", it.Template, "attempt", it.Attempts)
 
@@ -291,19 +292,28 @@ func Describe(s mail.Sender) string {
 	}
 }
 
-// deliveryContext returns ctx carrying the request ID and trace context of
-// the request that queued it, so delivery logs and spans join that request.
+// deliveryContext returns ctx carrying the request ID of the request that
+// queued the message, and a link to that request's span. Delivery starts
+// its own trace and links back, rather than joining the request's trace:
+// a cohort import queues thousands of emails delivered over minutes, which
+// would make one trace too large to store.
 //
 // Parameters: ctx is the worker's context; it is the claimed message.
-// Returns the derived context; ctx unchanged when it carries neither.
-func deliveryContext(ctx context.Context, it *store.OutboxItem) context.Context {
+// Returns the derived context and the links (none when the message was
+// queued outside a request).
+func deliveryContext(ctx context.Context, it *store.OutboxItem) (context.Context, []trace.Link) {
 	if it.RequestID != "" {
 		ctx = obs.WithRequestID(ctx, it.RequestID)
 	}
-	if it.TraceParent != "" {
-		ctx = propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier{"traceparent": it.TraceParent})
+	if it.TraceParent == "" {
+		return ctx, nil
 	}
-	return ctx
+	remote := propagation.TraceContext{}.Extract(context.Background(), propagation.MapCarrier{"traceparent": it.TraceParent})
+	sc := trace.SpanContextFromContext(remote)
+	if !sc.IsValid() {
+		return ctx, nil
+	}
+	return ctx, []trace.Link{{SpanContext: sc}}
 }
 
 // meter is the outbox's OpenTelemetry meter.

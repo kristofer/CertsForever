@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"embed"
 	"encoding/base64"
 	"errors"
@@ -82,7 +83,7 @@ func OpenWithOptions(ctx context.Context, path string, opts Options) (*Store, er
 		opts.migrations = sub
 	}
 
-	wdb, err := otelsql.Open("sqlite3", dsn(path, true), sqliteAttrs)
+	wdb, err := otelsql.Open("sqlite3", dsn(path, true), sqliteAttrs, sqliteSpans)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +102,7 @@ func OpenWithOptions(ctx context.Context, path string, opts Options) (*Store, er
 	}
 
 	// Readers are opened after migrating so they never see a half-built schema.
-	rdb, err := otelsql.Open("sqlite3", dsn(path, false), sqliteAttrs)
+	rdb, err := otelsql.Open("sqlite3", dsn(path, false), sqliteAttrs, sqliteSpans)
 	if err != nil {
 		wdb.Close()
 		return nil, err
@@ -124,6 +125,28 @@ func OpenWithOptions(ctx context.Context, path string, opts Options) (*Store, er
 
 // sqliteAttrs marks every span and metric from the database as SQLite.
 var sqliteAttrs = otelsql.WithAttributes(attribute.String("db.system.name", "sqlite"))
+
+// sqliteSpans drops spans that add volume without insight: one per rows
+// iteration, and one per statement inside bulk work (see bulkContext).
+var sqliteSpans = otelsql.WithSpanOptions(otelsql.SpanOptions{
+	OmitRows: true,
+	SpanFilter: func(ctx context.Context, _ otelsql.Method, _ string, _ []driver.NamedValue) bool {
+		return ctx.Value(bulkKey{}) == nil
+	},
+})
+
+// bulkKey marks a context whose SQL statements aren't traced one by one.
+type bulkKey struct{}
+
+// bulkContext returns ctx marked so its SQL statements produce no spans. A
+// bulk import runs thousands of statements; one span per statement would
+// overflow the exporter's queue and lose the spans that matter. The bulk
+// operation's own span, and its duration, still record the work.
+//
+// Parameters: ctx is the operation's context. Returns the marked context.
+func bulkContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, bulkKey{}, true)
+}
 
 // registerPoolMetrics reports database/sql's connection-pool statistics
 // for both pools, labelled db.client.connection.pool.name = writer or

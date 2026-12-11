@@ -272,6 +272,7 @@ func (s *Store) IssueAndNotify(ctx context.Context, sc Scope, reqs []IssueReques
 		}
 		span.End()
 	}()
+	ctx = bulkContext(ctx)
 	clientID, err := sc.id()
 	if err != nil {
 		return nil, err

@@ -81,8 +81,8 @@ func TestQuerySpansAreChildren(t *testing.T) {
 			}
 		}
 	}
-	if children < 2 || !sawQuery {
-		t.Fatalf("children=%d sawQuery=%v; want ≥2 child spans, one with the schema_migrations query", children, sawQuery)
+	if children < 1 || !sawQuery {
+		t.Fatalf("children=%d sawQuery=%v; want a child span with the schema_migrations query", children, sawQuery)
 	}
 }
 

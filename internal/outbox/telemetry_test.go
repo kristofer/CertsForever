@@ -51,7 +51,7 @@ func int64Points(t *testing.T, reader *sdkmetric.ManualReader, name string) []me
 	return nil
 }
 
-func TestDeliverSpanJoinsQueuingTrace(t *testing.T) {
+func TestDeliverSpanLinksQueuingRequest(t *testing.T) {
 	spans, _ := telemetry(t)
 	f := setup(t)
 	ctx, parent := otel.Tracer("t").Start(obs.WithRequestID(context.Background(), "r1"), "request")
@@ -64,11 +64,19 @@ func TestDeliverSpanJoinsQueuingTrace(t *testing.T) {
 		t.Fatalf("deliverOne: %v %v", done, err)
 	}
 	for _, sp := range spans.Ended() {
-		if sp.Name() == "outbox deliver" && sp.SpanContext().TraceID() == parent.SpanContext().TraceID() {
-			return
+		if sp.Name() != "outbox deliver" {
+			continue
+		}
+		if sp.SpanContext().TraceID() == parent.SpanContext().TraceID() {
+			t.Fatal("delivery joined the request's trace; it should start its own and link back")
+		}
+		for _, l := range sp.Links() {
+			if l.SpanContext.SpanID() == parent.SpanContext().SpanID() {
+				return
+			}
 		}
 	}
-	t.Fatal(`no "outbox deliver" span in the queuing request's trace`)
+	t.Fatal(`no "outbox deliver" span linking to the queuing request`)
 }
 
 func TestQueueGaugesAndDeliveryCounter(t *testing.T) {
