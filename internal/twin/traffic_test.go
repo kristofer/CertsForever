@@ -110,12 +110,12 @@ func TestUnknownProfileRejected(t *testing.T) {
 		t.Fatal("SetProfile(nope) succeeded")
 	}
 	rec := httptest.NewRecorder()
-	g.ControlHandler().ServeHTTP(rec, httptest.NewRequest("PUT", "/profile", strings.NewReader(`{"name":"nope"}`)))
+	g.ControlHandler("ctl").ServeHTTP(rec, authed(httptest.NewRequest("PUT", "/profile", strings.NewReader(`{"name":"nope"}`))))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("PUT nope = %d, want 400", rec.Code)
 	}
 	rec = httptest.NewRecorder()
-	g.ControlHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/profile", nil))
+	g.ControlHandler("ctl").ServeHTTP(rec, authed(httptest.NewRequest("GET", "/profile", nil)))
 	if !strings.Contains(rec.Body.String(), `"name":"off"`) {
 		t.Fatalf("GET /profile = %s, want off", rec.Body.String())
 	}
@@ -124,7 +124,7 @@ func TestUnknownProfileRejected(t *testing.T) {
 func TestControlSwitchesProfile(t *testing.T) {
 	g := NewGenerator("http://127.0.0.1:1", nil, "", "prog01", "c001")
 	rec := httptest.NewRecorder()
-	g.ControlHandler().ServeHTTP(rec, httptest.NewRequest("PUT", "/profile", strings.NewReader(`{"name":"baseline"}`)))
+	g.ControlHandler("ctl").ServeHTTP(rec, authed(httptest.NewRequest("PUT", "/profile", strings.NewReader(`{"name":"baseline"}`))))
 	if rec.Code != http.StatusOK || g.Profile() != "baseline" {
 		t.Fatalf("PUT baseline = %d, profile %q", rec.Code, g.Profile())
 	}
@@ -135,5 +135,39 @@ func TestOffSendsNothing(t *testing.T) {
 	verify, page, claim, imports := app.counts()
 	if verify+page+claim+imports+app.other != 0 {
 		t.Fatalf("off sent requests: %d %d %d %d %d", verify, page, claim, imports, app.other)
+	}
+}
+
+// authed adds the control token "ctl" to r.
+func authed(r *http.Request) *http.Request {
+	r.Header.Set("Authorization", "Bearer ctl")
+	return r
+}
+
+// A student shell shares the twin's network namespace, so the control
+// port must refuse callers without the token.
+func TestControlRequiresToken(t *testing.T) {
+	g := NewGenerator("http://127.0.0.1:1", nil, "", "prog01", "c001")
+	for _, auth := range []string{"", "Bearer wrong", "ctl"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("PUT", "/profile", strings.NewReader(`{"name":"baseline"}`))
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		g.ControlHandler("ctl").ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized || g.Profile() != "off" {
+			t.Fatalf("auth %q: status %d, profile %q; want 401 and off", auth, rec.Code, g.Profile())
+		}
+	}
+}
+
+func TestControlWithEmptyTokenRefusesAll(t *testing.T) {
+	g := NewGenerator("http://127.0.0.1:1", nil, "", "prog01", "c001")
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/profile", nil)
+	req.Header.Set("Authorization", "Bearer ")
+	g.ControlHandler("").ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("empty token: status %d, want 401", rec.Code)
 	}
 }

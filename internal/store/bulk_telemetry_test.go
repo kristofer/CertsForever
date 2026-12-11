@@ -46,3 +46,19 @@ func TestNoRowsSpans(t *testing.T) {
 		}
 	}
 }
+
+// Background work (the outbox poll, metric collection, chores) must not
+// turn every statement into its own one-span trace.
+func TestNoSQLSpansWithoutParent(t *testing.T) {
+	spans, _ := telemetry(t)
+	s, _ := openTest(t)
+	before := len(spans.Ended())
+	if _, _, err := s.OutboxStats(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, sp := range spans.Ended()[before:] {
+		if strings.HasPrefix(sp.Name(), "sql.") {
+			t.Fatalf("background statement produced root span %q", sp.Name())
+		}
+	}
+}

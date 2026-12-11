@@ -26,6 +26,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 )
 
 //go:embed migrations/*.sql
@@ -127,11 +128,13 @@ func OpenWithOptions(ctx context.Context, path string, opts Options) (*Store, er
 var sqliteAttrs = otelsql.WithAttributes(attribute.String("db.system.name", "sqlite"))
 
 // sqliteSpans drops spans that add volume without insight: one per rows
-// iteration, and one per statement inside bulk work (see bulkContext).
+// iteration, one per statement inside bulk work (see bulkContext), and
+// statements outside any trace (polls, metric collection, chores), which
+// would each become a one-span trace.
 var sqliteSpans = otelsql.WithSpanOptions(otelsql.SpanOptions{
 	OmitRows: true,
 	SpanFilter: func(ctx context.Context, _ otelsql.Method, _ string, _ []driver.NamedValue) bool {
-		return ctx.Value(bulkKey{}) == nil
+		return ctx.Value(bulkKey{}) == nil && trace.SpanContextFromContext(ctx).IsValid()
 	},
 })
 

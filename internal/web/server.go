@@ -251,8 +251,8 @@ func (s *Server) routes() {
 
 // Handler returns the root handler with middleware applied.
 func (s *Server) Handler() http.Handler {
-	inner := obs.RequestIDMiddleware(s.logRequests(tagRoute(securityHeaders(s.hostRouter(s.mux)))))
-	return otelhttp.NewHandler(inner, "http",
+	inner := obs.RequestIDMiddleware(withRouteSlot(s.logRequests(tagRoute(securityHeaders(s.hostRouter(recordRoute(s.mux)))))))
+	return otelhttp.NewHandler(inner, "http", otelhttp.WithPublicEndpointFn(func(*http.Request) bool { return true }), // callers are on the internet: link, never adopt, their trace
 		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method }))
 }
 
@@ -333,6 +333,9 @@ func redactPath(p string) string {
 // pattern matched.
 func routeOf(r *http.Request) string {
 	p := r.Pattern
+	if slot, ok := r.Context().Value(routeSlotKey{}).(*string); ok && *slot != "" {
+		p = *slot
+	}
 	if i := strings.IndexByte(p, ' '); i >= 0 {
 		p = p[i+1:]
 	}
@@ -529,6 +532,34 @@ func tagRoute(next http.Handler) http.Handler {
 		span.SetAttributes(attribute.String("http.route", route))
 		if l, ok := otelhttp.LabelerFromContext(r.Context()); ok {
 			l.Add(attribute.String("http.route", route))
+		}
+	})
+}
+
+// routeSlotKey is the context key for the matched route pattern.
+type routeSlotKey struct{}
+
+// withRouteSlot gives the request a place to record the route pattern the
+// mux matches. Handlers between here and the mux may pass the mux a copy
+// of the request (hostRouter does, for custom domains), so the mux's
+// r.Pattern isn't visible to the outer middleware; the slot is.
+//
+// Parameters: next is the handler to wrap. Returns the wrapping handler.
+func withRouteSlot(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), routeSlotKey{}, new(string))))
+	})
+}
+
+// recordRoute copies the pattern the mux matched into the request's route
+// slot (see withRouteSlot).
+//
+// Parameters: mux is the router. Returns the wrapping handler.
+func recordRoute(mux http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r)
+		if slot, ok := r.Context().Value(routeSlotKey{}).(*string); ok {
+			*slot = r.Pattern
 		}
 	})
 }

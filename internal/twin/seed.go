@@ -41,7 +41,7 @@ var (
 )
 
 // Seed fills st with synthetic programs (clients), courses and certificates
-// and writes every certificate ID, one per line, to idsOut. The same spec
+// and writes the public certificates' IDs, one per line, to idsOut. The same spec
 // always produces the same names, courses and cohorts; certificate IDs and
 // claim tokens are random. About 70% of certificates are made public.
 //
@@ -117,8 +117,8 @@ func seedRequest(rng *rand.Rand, slug string, n int) store.IssueRequest {
 	}
 }
 
-// issueBatch issues reqs, makes about 70% of them public, and writes their
-// IDs to idsOut.
+// issueBatch issues reqs, makes about 70% of them public, and writes the
+// public ones' IDs to idsOut.
 //
 // Parameters: ctx bounds the work; st is the store; sc is the program;
 // reqs are the graduates; rng picks who is public; idsOut receives IDs.
@@ -129,10 +129,11 @@ func issueBatch(ctx context.Context, st *store.Store, sc store.Scope, reqs []sto
 		return err
 	}
 	for _, r := range res {
-		if r.ClaimToken != "" && rng.Float64() < 0.7 {
-			if err := st.SetVisibilityByClaimToken(ctx, r.ClaimToken, "public"); err != nil {
-				return err
-			}
+		if r.ClaimToken == "" || rng.Float64() >= 0.7 {
+			continue // stays private: not listed, since its page 404s publicly
+		}
+		if err := st.SetVisibilityByClaimToken(ctx, r.ClaimToken, "public"); err != nil {
+			return err
 		}
 		if _, err := fmt.Fprintln(idsOut, r.CertificateID); err != nil {
 			return err

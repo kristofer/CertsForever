@@ -34,5 +34,11 @@ if "${compose[@]}" exec -T -u student twin cat /run/twin/admin-token >/dev/null 
   echo "FAIL student can read the admin token"; exit 1
 fi
 echo "ok   student can't read the admin token"
+if "${compose[@]}" exec -T -u student twin curl -fsS -X PUT -d '{"name":"off"}' 127.0.0.1:9091/profile >/dev/null 2>&1; then
+  echo "FAIL student can switch the traffic profile"; exit 1
+fi
+echo "ok   student can't switch the traffic profile"
+retry "student can query the database" "${compose[@]}" exec -T -u student twin \
+  sqlite3 -readonly /data/certs.db 'select count(*) from certificates'
 retry "student shell has sqlite3 curl ps less jq" "${compose[@]}" exec -T -u student twin sh -c 'command -v sqlite3 curl ps less jq'
 echo "all checks passed"

@@ -1,8 +1,10 @@
 // Command twintraffic sends synthetic traffic to a Scaena twin of the app
 // and listens on a local control port for profile changes:
 //
-//	twintraffic -base http://127.0.0.1:8080 -ids /seed/ids.txt -admin-token-file /run/twin/admin-token
-//	curl -X PUT -d '{"name":"graduation"}' http://127.0.0.1:9091/profile
+//	twintraffic -base http://localhost:8080 -ids /seed/ids.txt \
+//	  -admin-token-file /run/twin/admin-token -control-token-file /run/twin/control-token
+//	curl -X PUT -H "Authorization: Bearer $(cat /run/twin/control-token)" \
+//	  -d '{"name":"graduation"}' http://127.0.0.1:9091/profile
 package main
 
 import (
@@ -26,6 +28,7 @@ func main() {
 	base := flag.String("base", "http://127.0.0.1:8080", "app origin")
 	idsPath := flag.String("ids", "ids.txt", "file of certificate IDs, one per line")
 	tokenFile := flag.String("admin-token-file", "", "file holding CERTS_ADMIN_TOKEN (for graduation imports)")
+	controlTokenFile := flag.String("control-token-file", "", "file holding the bearer token the control port requires")
 	program := flag.String("program", "prog01", "program (client slug) that graduation imports go to")
 	course := flag.String("course", "c001", "course slug for graduation imports")
 	control := flag.String("control", "127.0.0.1:9091", "control listen address")
@@ -34,7 +37,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, *base, *idsPath, *tokenFile, *program, *course, *control, *profile); err != nil {
+	if err := run(ctx, *base, *idsPath, *tokenFile, *controlTokenFile, *program, *course, *control, *profile); err != nil {
 		fmt.Fprintln(os.Stderr, "twintraffic:", err)
 		os.Exit(1)
 	}
@@ -46,24 +49,27 @@ func main() {
 // Parameters: ctx ends the run; the rest mirror the flags. Returns an
 // error if a file can't be read, the profile is unknown or the control
 // port can't be opened.
-func run(ctx context.Context, base, idsPath, tokenFile, program, course, control, profile string) error {
+func run(ctx context.Context, base, idsPath, tokenFile, controlTokenFile, program, course, control, profile string) error {
 	ids, err := readLines(idsPath)
 	if err != nil {
 		return err
 	}
-	token := ""
-	if tokenFile != "" {
-		b, err := os.ReadFile(tokenFile)
-		if err != nil {
-			return err
-		}
-		token = strings.TrimSpace(string(b))
+	token, err := readToken(tokenFile)
+	if err != nil {
+		return err
+	}
+	controlToken, err := readToken(controlTokenFile)
+	if err != nil {
+		return err
+	}
+	if controlToken == "" {
+		return errors.New("-control-token-file is required: the control port refuses callers without a token")
 	}
 	g := twin.NewGenerator(base, ids, token, program, course)
 	if err := g.SetProfile(profile); err != nil {
 		return err
 	}
-	srv := &http.Server{Addr: control, Handler: g.ControlHandler(), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: control, Handler: g.ControlHandler(controlToken), ReadHeaderTimeout: 5 * time.Second}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
 	go g.Run(ctx)
@@ -77,6 +83,21 @@ func run(ctx context.Context, base, idsPath, tokenFile, program, course, control
 	sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return srv.Shutdown(sctx)
+}
+
+// readToken returns the trimmed contents of the file at path.
+//
+// Parameters: path is the file, or "" for none. Returns the token ("" when
+// path is ""), or a read error.
+func readToken(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(b)), nil
 }
 
 // readLines returns the non-empty lines of the file at path.

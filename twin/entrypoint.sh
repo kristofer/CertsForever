@@ -10,6 +10,7 @@ set -euo pipefail
 [ -f /data/certs.db ] || cp /seed/certs.db /data/certs.db
 umask 077
 head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /run/twin/admin-token
+head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /run/twin/control-token
 umask 022
 touch /var/log/laurelposts/app.log
 
@@ -21,8 +22,11 @@ for _ in $(seq 1 60); do
   curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break
   sleep 1
 done
-twintraffic -base http://127.0.0.1:8080 -ids /seed/ids.txt \
-  -admin-token-file /run/twin/admin-token -profile "${TRAFFIC_PROFILE}" &
+# localhost is the platform host (CERTS_BASE_URL), so synthetic requests take
+# the same path through the app as real ones (no custom-domain lookup).
+twintraffic -base http://localhost:8080 -ids /seed/ids.txt \
+  -admin-token-file /run/twin/admin-token -control-token-file /run/twin/control-token \
+  -profile "${TRAFFIC_PROFILE}" &
 
 wait -n
 exit $?

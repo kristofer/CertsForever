@@ -3,6 +3,7 @@ package twin
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -250,10 +251,14 @@ func (g *Generator) importCohort(ctx context.Context, rows int) []string {
 }
 
 // ControlHandler serves GET /profile ({"name":"baseline"}) and PUT
-// /profile with the same body to switch profiles.
+// /profile with the same body to switch profiles. Every request must carry
+// "Authorization: Bearer <token>": the student shell shares the twin's
+// network, and must not be able to switch off a load-driven incident.
 //
-// Returns the handler. An unknown profile name gets 400.
-func (g *Generator) ControlHandler() http.Handler {
+// Parameters: token is the required bearer token; an empty token refuses
+// every request. Returns the handler. A missing or wrong token gets 401;
+// an unknown profile name gets 400.
+func (g *Generator) ControlHandler(token string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /profile", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"name": g.Profile()})
@@ -270,5 +275,13 @@ func (g *Generator) ControlHandler() http.Handler {
 		}
 		json.NewEncoder(w).Encode(map[string]string{"name": g.Profile()})
 	})
-	return mux
+	want := []byte("Bearer " + token)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got := []byte(r.Header.Get("Authorization"))
+		if token == "" || subtle.ConstantTimeCompare(got, want) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }

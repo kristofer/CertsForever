@@ -61,8 +61,8 @@ func TestSeedCounts(t *testing.T) {
 			t.Errorf("%s = %v, want %s", q, got, want)
 		}
 	}
-	if n := len(strings.Fields(ids)); n != 50 {
-		t.Errorf("ids lines = %d, want 50", n)
+	if n := len(strings.Fields(ids)); n < 20 || n > 50 {
+		t.Errorf("ids lines = %d, want the public share of 50", n)
 	}
 }
 
@@ -94,5 +94,25 @@ func TestSeedMakesMostPublic(t *testing.T) {
 	got := query(t, path, "SELECT COUNT(*) FROM certificates WHERE visibility = 'public'")
 	if len(got) != 1 || got[0] < "100" || got[0] > "180" {
 		t.Fatalf("public certificates = %v of 200, want about 70%%", got)
+	}
+}
+
+// The IDs file feeds the traffic generator's page views; private
+// certificates 404 publicly, so listing them would make a "healthy"
+// baseline show a large error rate.
+func TestSeedIDsAreAllPublic(t *testing.T) {
+	path, ids := seedInto(t, SeedSpec{Programs: 2, Courses: 3, Certificates: 100, RandSeed: 1})
+	public := map[string]bool{}
+	for _, id := range query(t, path, "SELECT id FROM certificates WHERE visibility = 'public'") {
+		public[id] = true
+	}
+	listed := strings.Fields(ids)
+	if len(listed) != len(public) {
+		t.Fatalf("listed %d IDs, %d certificates are public", len(listed), len(public))
+	}
+	for _, id := range listed {
+		if !public[id] {
+			t.Fatalf("listed private certificate %s", id)
+		}
 	}
 }

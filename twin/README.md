@@ -9,7 +9,7 @@ run one on their own machine for practice.
 | --- | --- | --- |
 | `certsforever serve` | The app, as laurelposts.com, logging JSON to stdout and `/var/log/laurelposts/app.log` | 8080 |
 | `mailpit` | Fake email provider: catches every email the app sends | 8025 (web UI), 1025 (SMTP, local only) |
-| `twintraffic` | Synthetic users; control port takes `PUT /profile {"name": "off" \| "baseline" \| "graduation"}` | 9091 (local only) |
+| `twintraffic` | Synthetic users; control port takes `PUT /profile {"name": "off" \| "baseline" \| "graduation"}` with `Authorization: Bearer <contents of /run/twin/control-token>` | 9091 (local only) |
 | `otelcol-contrib` | Sends traces, metrics and the log file to the course collector, tagged with the team | 4318 (local only) |
 
 ## Running it
@@ -28,10 +28,16 @@ is the starting traffic.
 
 ## Users
 
-- `app` runs every process and owns the data, the admin token
-  (`/run/twin/admin-token`, regenerated at each start) and the log file.
+- `app` runs every process and owns the data, the log file and two tokens
+  regenerated at each start: `/run/twin/admin-token` (the app's admin API)
+  and `/run/twin/control-token` (the traffic control port). Scaena's stage
+  agent runs as `app` to read them.
 - `student` (uid 1001) is the shell user: it can read the log and run
-  `sqlite3`, `curl`, `ps`, `less` and `jq`, but can't read the admin token.
+  `sqlite3`, `curl`, `ps`, `less` and `jq`, but can't read either token, so
+  it can't change the traffic or call the admin API.
+- Known gap: the student shell can reach the Collector's OTLP port
+  (127.0.0.1:4318) and send made-up telemetry, tagged with its own team.
+  Accepted for now; the course collector is where to filter it if needed.
 
 ## Seed data and traffic
 
