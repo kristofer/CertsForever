@@ -290,7 +290,7 @@ func (s *Server) handleLoginRequest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) queueSignIn(ctx context.Context, email string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	u, err := s.store.GetUserByEmail(ctx, email)
 	if err != nil || u.Disabled {

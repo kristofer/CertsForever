@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // syncBuffer is a bytes.Buffer safe for the server's concurrent writes.
@@ -121,4 +123,27 @@ func TestUnmatchedRouteIsEmpty(t *testing.T) {
 	if got := routeOf(req); got != "/mcp" {
 		t.Fatalf("routeOf method-less = %q, want /mcp", got)
 	}
+}
+
+// The sign-in link is looked up and queued after the response; its log
+// lines must still carry the request's ID.
+func TestSignInBackgroundWorkKeepsTheRequestID(t *testing.T) {
+	logs := &syncBuffer{}
+	h := newHarnessWith(t, &harnessOpts{logOut: logs})
+	h.st.Close() // make the background lookup fail and log
+	resp, _ := h.browser().send("POST", "/login", url.Values{"email": {"someone@zcw.example"}})
+	id := resp.Header.Get("X-Request-ID")
+	for i := 0; i < 200; i++ {
+		for _, l := range logs.lines(t) {
+			if l["msg"] != "login lookup" {
+				continue
+			}
+			if l["request_id"] != id {
+				t.Fatalf("login lookup line has request_id %v, want %s", l["request_id"], id)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("no login lookup line in %s", logs.raw())
 }

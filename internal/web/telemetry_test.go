@@ -48,7 +48,7 @@ func durationPoints(t *testing.T, reader *sdkmetric.ManualReader) []metricdata.H
 // attr returns the value of key in set as a string, and whether it exists.
 func attr(set attribute.Set, key string) (string, bool) {
 	v, ok := set.Value(attribute.Key(key))
-	return v.Emit(), ok
+	return v.String(), ok
 }
 
 func TestRouteOnDurationHistogram(t *testing.T) {
@@ -123,8 +123,8 @@ func TestNoTokenInSpans(t *testing.T) {
 			t.Errorf("span name leaks token: %q", s.Name())
 		}
 		for _, kv := range s.Attributes() {
-			if strings.Contains(kv.Value.Emit(), "secret-token") {
-				t.Errorf("attribute %s leaks token: %q", kv.Key, kv.Value.Emit())
+			if strings.Contains(kv.Value.String(), "secret-token") {
+				t.Errorf("attribute %s leaks token: %q", kv.Key, kv.Value.String())
 			}
 		}
 	}
