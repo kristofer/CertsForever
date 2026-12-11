@@ -24,6 +24,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Message is an email with a plain-text body and an optional HTML body.
@@ -177,7 +182,17 @@ func isLoopback(host string) bool {
 }
 
 // Send delivers one message.
-func (s *SMTP) Send(ctx context.Context, m Message) error {
+func (s *SMTP) Send(ctx context.Context, m Message) (err error) {
+	ctx, span := otel.Tracer("certsforever/mail").Start(ctx, "smtp send",
+		trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(attribute.String("server.address", s.host), attribute.String("server.port", s.port)))
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "send failed")
+		}
+		span.End()
+	}()
 	to, err := mail.ParseAddress(m.To)
 	if err != nil {
 		return fmt.Errorf("recipient %q: %w", m.To, err)

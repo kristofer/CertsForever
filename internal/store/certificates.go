@@ -10,6 +10,11 @@ import (
 	"time"
 
 	"certsforever/internal/certid"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Issuer is the client that issued a certificate, as shown on public pages.
@@ -255,7 +260,16 @@ type NotifyFunc func(IssueResult) (*NewEmail, error)
 
 // IssueAndNotify is Issue, also queueing an email for each new certificate
 // when notify is non-nil.
-func (s *Store) IssueAndNotify(ctx context.Context, sc Scope, reqs []IssueRequest, notify NotifyFunc) ([]IssueResult, error) {
+func (s *Store) IssueAndNotify(ctx context.Context, sc Scope, reqs []IssueRequest, notify NotifyFunc) (_ []IssueResult, err error) {
+	ctx, span := otel.Tracer("certsforever/store").Start(ctx, "issue certificates",
+		trace.WithAttributes(attribute.Int("issue.rows", len(reqs)), attribute.Bool("issue.notify", notify != nil)))
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "issue failed")
+		}
+		span.End()
+	}()
 	clientID, err := sc.id()
 	if err != nil {
 		return nil, err

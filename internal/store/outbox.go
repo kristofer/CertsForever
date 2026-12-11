@@ -469,3 +469,19 @@ func traceParent(ctx context.Context) string {
 	propagation.TraceContext{}.Inject(ctx, carrier)
 	return carrier.Get("traceparent")
 }
+
+// OutboxStats reports the email queue for metrics: how many messages are
+// waiting to be sent (queued or being sent), and when the oldest of them
+// was queued.
+//
+// Parameters: ctx bounds the query. Returns the count, the oldest queue
+// time (nil when nothing is waiting), and any database error.
+func (s *Store) OutboxStats(ctx context.Context) (pending int, oldest *time.Time, err error) {
+	var first sql.NullString
+	err = s.rdb.QueryRowContext(ctx, `SELECT COUNT(*), MIN(created_at) FROM email_outbox
+		WHERE status IN ('queued', 'sending')`).Scan(&pending, &first)
+	if err != nil {
+		return 0, nil, err
+	}
+	return pending, parseTime(first), nil
+}
