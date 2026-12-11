@@ -195,7 +195,7 @@ func TestPlatformQueries(t *testing.T) {
 	}
 
 	si, err := s.GetSystemInfo(ctx)
-	if err != nil || si.SizeBytes == 0 || len(si.Migrations) < 6 || si.Migrations[len(si.Migrations)-1].Version != 6 {
+	if err != nil || si.SizeBytes == 0 || len(si.Migrations) < 7 || si.Migrations[len(si.Migrations)-1].Version != 7 {
 		t.Fatalf("system: %+v %v", si, err)
 	}
 }

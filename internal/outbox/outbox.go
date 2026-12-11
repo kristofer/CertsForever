@@ -25,8 +25,11 @@ import (
 
 	"certsforever/internal/emails"
 	"certsforever/internal/mail"
+	"certsforever/internal/obs"
 	"certsforever/internal/secretbox"
 	"certsforever/internal/store"
+
+	"go.opentelemetry.io/otel/propagation"
 )
 
 // Queue puts messages in the outbox.
@@ -175,11 +178,12 @@ func (w *Worker) deliverOne(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	ctx = deliveryContext(ctx, it)
 	log := w.Log.With("email_id", it.ID, "template", it.Template, "attempt", it.Attempts)
 
 	m, err := w.Queue.open(it)
 	if err != nil {
-		log.Error("outbox: can't open message (was CERTS_MASTER_KEY changed?)", "err", err)
+		log.ErrorContext(ctx, "outbox: can't open message (was CERTS_MASTER_KEY changed?)", "err", err)
 		return true, st.FailEmail(ctx, it.ID, "cannot decrypt message: "+err.Error())
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, w.SendTimeout)
@@ -188,25 +192,25 @@ func (w *Worker) deliverOne(ctx context.Context) (bool, error) {
 
 	switch {
 	case err == nil:
-		log.Info("email sent")
+		log.InfoContext(ctx, "email sent")
 		return true, st.MarkEmailSent(ctx, it.ID)
 	case mail.IsRejected(err):
-		log.Warn("email rejected by recipient's server; address suppressed", "err", err)
+		log.WarnContext(ctx, "email rejected by recipient's server; address suppressed", "err", err)
 		if serr := st.Suppress(ctx, it.To, err.Error(), "smtp"); serr != nil {
 			return true, serr
 		}
 		if aerr := st.Audit(ctx, store.Scope{}, store.AuditEntry{Actor: "mailer", Action: "email.suppressed",
 			TargetType: "email", TargetID: it.To, Details: map[string]any{"reason": err.Error()}}); aerr != nil {
-			log.Error("audit", "err", aerr)
+			log.ErrorContext(ctx, "audit", "err", aerr)
 		}
 		return true, st.FailEmail(ctx, it.ID, err.Error())
 	default:
 		delay := Backoff(it.Attempts)
 		failed, rerr := st.RetryEmailAfter(ctx, it.ID, delay, err.Error())
 		if failed {
-			log.Error("email failed permanently after retries", "err", err)
+			log.ErrorContext(ctx, "email failed permanently after retries", "err", err)
 		} else {
-			log.Warn("email send failed; will retry", "err", err, "retry_in", delay.Round(time.Second).String())
+			log.WarnContext(ctx, "email send failed; will retry", "err", err, "retry_in", delay.Round(time.Second).String())
 		}
 		return true, rerr
 	}
@@ -262,4 +266,19 @@ func Describe(s mail.Sender) string {
 	default:
 		return fmt.Sprintf("%T", s)
 	}
+}
+
+// deliveryContext returns ctx carrying the request ID and trace context of
+// the request that queued it, so delivery logs and spans join that request.
+//
+// Parameters: ctx is the worker's context; it is the claimed message.
+// Returns the derived context; ctx unchanged when it carries neither.
+func deliveryContext(ctx context.Context, it *store.OutboxItem) context.Context {
+	if it.RequestID != "" {
+		ctx = obs.WithRequestID(ctx, it.RequestID)
+	}
+	if it.TraceParent != "" {
+		ctx = propagation.TraceContext{}.Extract(ctx, propagation.MapCarrier{"traceparent": it.TraceParent})
+	}
+	return ctx
 }
