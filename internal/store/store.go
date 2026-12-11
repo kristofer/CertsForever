@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"embed"
 	"encoding/base64"
 	"errors"
@@ -21,7 +22,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/XSAM/otelsql"
 	_ "github.com/mattn/go-sqlite3"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 )
 
 //go:embed migrations/*.sql
@@ -54,6 +59,7 @@ type Store struct {
 	wdb       *sql.DB // single writer
 	rdb       *sql.DB // concurrent readers
 	Migration MigrationReport
+	metrics   []metric.Registration // pool metric callbacks, removed on Close
 }
 
 // Open opens (creating if needed) the SQLite database at path and applies
@@ -78,7 +84,7 @@ func OpenWithOptions(ctx context.Context, path string, opts Options) (*Store, er
 		opts.migrations = sub
 	}
 
-	wdb, err := sql.Open("sqlite3", dsn(path, true))
+	wdb, err := otelsql.Open("sqlite3", dsn(path, true), sqliteAttrs, sqliteSpans)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +103,7 @@ func OpenWithOptions(ctx context.Context, path string, opts Options) (*Store, er
 	}
 
 	// Readers are opened after migrating so they never see a half-built schema.
-	rdb, err := sql.Open("sqlite3", dsn(path, false))
+	rdb, err := otelsql.Open("sqlite3", dsn(path, false), sqliteAttrs, sqliteSpans)
 	if err != nil {
 		wdb.Close()
 		return nil, err
@@ -110,7 +116,58 @@ func OpenWithOptions(ctx context.Context, path string, opts Options) (*Store, er
 		return nil, fmt.Errorf("open readers %s: %w", path, err)
 	}
 	s.rdb = rdb
+	if err := s.registerPoolMetrics(); err != nil {
+		wdb.Close()
+		rdb.Close()
+		return nil, err
+	}
 	return s, nil
+}
+
+// sqliteAttrs marks every span and metric from the database as SQLite.
+var sqliteAttrs = otelsql.WithAttributes(attribute.String("db.system.name", "sqlite"))
+
+// sqliteSpans drops spans that add volume without insight: one per rows
+// iteration, one per statement inside bulk work (see bulkContext), and
+// statements outside any trace (polls, metric collection, chores), which
+// would each become a one-span trace.
+var sqliteSpans = otelsql.WithSpanOptions(otelsql.SpanOptions{
+	OmitRows: true,
+	SpanFilter: func(ctx context.Context, _ otelsql.Method, _ string, _ []driver.NamedValue) bool {
+		return ctx.Value(bulkKey{}) == nil && trace.SpanContextFromContext(ctx).IsValid()
+	},
+})
+
+// bulkKey marks a context whose SQL statements aren't traced one by one.
+type bulkKey struct{}
+
+// bulkContext returns ctx marked so its SQL statements produce no spans. A
+// bulk import runs thousands of statements; one span per statement would
+// overflow the exporter's queue and lose the spans that matter. The bulk
+// operation's own span, and its duration, still record the work.
+//
+// Parameters: ctx is the operation's context. Returns the marked context.
+func bulkContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, bulkKey{}, true)
+}
+
+// registerPoolMetrics reports database/sql's connection-pool statistics
+// for both pools, labelled db.client.connection.pool.name = writer or
+// reader. With one writer connection, the writer's wait count and wait
+// time are the lock-contention signal.
+//
+// Returns an error if a metric can't be registered.
+func (s *Store) registerPoolMetrics() error {
+	for name, db := range map[string]*sql.DB{"writer": s.wdb, "reader": s.rdb} {
+		reg, err := otelsql.RegisterDBStatsMetrics(db, otelsql.WithAttributes(
+			attribute.String("db.system.name", "sqlite"),
+			attribute.String("db.client.connection.pool.name", name)))
+		if err != nil {
+			return fmt.Errorf("pool metrics: %w", err)
+		}
+		s.metrics = append(s.metrics, reg)
+	}
+	return nil
 }
 
 // dsn builds a mattn/go-sqlite3 connection string.
@@ -139,6 +196,9 @@ func (s *Store) Close() error {
 	defer cancel()
 	_, _ = s.wdb.ExecContext(ctx, "PRAGMA optimize")
 	var errs []error
+	for _, reg := range s.metrics {
+		errs = append(errs, reg.Unregister())
+	}
 	if s.rdb != nil {
 		errs = append(errs, s.rdb.Close())
 	}

@@ -7,6 +7,10 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"certsforever/internal/obs"
+
+	"go.opentelemetry.io/otel/propagation"
 )
 
 // The email outbox: every message is a row; a worker claims due rows,
@@ -51,6 +55,10 @@ type OutboxItem struct {
 	RefID      string     `json:"ref_id,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	SentAt     *time.Time `json:"sent_at,omitempty"`
+	// RequestID and TraceParent identify the request that queued the
+	// message (empty outside a request), so delivery joins its trace.
+	RequestID   string `json:"request_id,omitempty"`
+	TraceParent string `json:"-"`
 }
 
 // Enqueue queues a message. Mail to a suppressed address is recorded with
@@ -87,22 +95,24 @@ func enqueue(ctx context.Context, tx *sql.Tx, e NewEmail) (int64, error) {
 	var id int64
 	err = tx.QueryRowContext(ctx, `
 		INSERT INTO email_outbox (client_id, to_addr, template, subject, body_enc, status, next_attempt_at,
-		                          ref_type, ref_id, created_at, finished_at, last_error)
+		                          ref_type, ref_id, created_at, finished_at, last_error, request_id, traceparent)
 		SELECT ?, ?, ?, ?,
 		       CASE WHEN sup.email IS NULL THEN ? END,
 		       CASE WHEN sup.email IS NULL THEN 'queued' ELSE 'suppressed' END,
 		       ?, ?, ?, ?,
 		       CASE WHEN sup.email IS NULL THEN NULL ELSE ? END,
-		       COALESCE('address suppressed: ' || sup.reason, '')
+		       COALESCE('address suppressed: ' || sup.reason, ''), ?, ?
 		FROM (SELECT 1) LEFT JOIN email_suppressions sup ON sup.email = ?
 		RETURNING id`,
-		e.ClientID, to, e.Template, e.Subject, e.BodyEnc, now, e.RefType, e.RefID, now, now, to).Scan(&id)
+		e.ClientID, to, e.Template, e.Subject, e.BodyEnc, now, e.RefType, e.RefID, now, now,
+		obs.RequestID(ctx), traceParent(ctx), to).Scan(&id)
 	return id, err
 }
 
 const outboxSelect = `SELECT o.id, COALESCE(c.slug, ''), o.to_addr, o.template, o.subject, o.body_enc,
 	o.status, o.attempts, o.next_attempt_at, o.last_error, o.ref_type, o.ref_id, o.created_at, o.sent_at,
-	EXISTS (SELECT 1 FROM email_suppressions sp WHERE sp.email = o.to_addr COLLATE NOCASE)
+	EXISTS (SELECT 1 FROM email_suppressions sp WHERE sp.email = o.to_addr COLLATE NOCASE),
+	o.request_id, o.traceparent
 	FROM email_outbox o LEFT JOIN clients c ON c.id = o.client_id`
 
 func scanOutbox(r rowScanner) (*OutboxItem, error) {
@@ -110,7 +120,8 @@ func scanOutbox(r rowScanner) (*OutboxItem, error) {
 	var next, created string
 	var sent sql.NullString
 	err := r.Scan(&it.ID, &it.ClientSlug, &it.To, &it.Template, &it.Subject, &it.BodyEnc, &it.Status,
-		&it.Attempts, &next, &it.LastError, &it.RefType, &it.RefID, &created, &sent, &it.Suppressed)
+		&it.Attempts, &next, &it.LastError, &it.RefType, &it.RefID, &created, &sent, &it.Suppressed,
+		&it.RequestID, &it.TraceParent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -446,4 +457,31 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return s[:n]
+}
+
+// traceParent returns the W3C traceparent of the span in ctx, so a message
+// queued during a request can be delivered inside that request's trace.
+//
+// Parameters: ctx is the queuing context. Returns the traceparent header
+// value, or "" when ctx carries no sampled span.
+func traceParent(ctx context.Context) string {
+	carrier := propagation.MapCarrier{}
+	propagation.TraceContext{}.Inject(ctx, carrier)
+	return carrier.Get("traceparent")
+}
+
+// OutboxStats reports the email queue for metrics: how many messages are
+// waiting to be sent (queued or being sent), and when the oldest of them
+// was queued.
+//
+// Parameters: ctx bounds the query. Returns the count, the oldest queue
+// time (nil when nothing is waiting), and any database error.
+func (s *Store) OutboxStats(ctx context.Context) (pending int, oldest *time.Time, err error) {
+	var first sql.NullString
+	err = s.rdb.QueryRowContext(ctx, `SELECT COUNT(*), MIN(created_at) FROM email_outbox
+		WHERE status IN ('queued', 'sending')`).Scan(&pending, &first)
+	if err != nil {
+		return 0, nil, err
+	}
+	return pending, parseTime(first), nil
 }

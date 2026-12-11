@@ -51,10 +51,10 @@ func (s *Server) renderSystem(w http.ResponseWriter, r *http.Request, a *auth, e
 		}
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, status, "system.html", p)
+	s.render(w, r, status, "system.html", p)
 }
 
 func (s *Server) handleRetryEmail(w http.ResponseWriter, r *http.Request, a *auth) {

@@ -38,7 +38,7 @@ func (s *Server) loadPublic(w http.ResponseWriter, r *http.Request) (*store.Cert
 		return nil, false
 	}
 	if err != nil {
-		s.log.Error("get certificate", "err", err)
+		s.log.ErrorContext(r.Context(), "get certificate", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return nil, false
 	}
@@ -94,7 +94,7 @@ func (s *Server) handleCert(w http.ResponseWriter, r *http.Request) {
 		p.LearnURL = "/c/" + c.ID + "/learn"
 	}
 	p.NoIndex = c.Revoked()
-	s.render(w, http.StatusOK, "cert.html", p)
+	s.render(w, r, http.StatusOK, "cert.html", p)
 }
 
 func (s *Server) handleOGImage(w http.ResponseWriter, r *http.Request) {
@@ -104,7 +104,7 @@ func (s *Server) handleOGImage(w http.ResponseWriter, r *http.Request) {
 	}
 	png, err := s.renderOG(r.Context(), c)
 	if err != nil {
-		s.log.Error("render og image", "err", err)
+		s.log.ErrorContext(r.Context(), "render og image", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -133,7 +133,7 @@ func (s *Server) renderOG(ctx context.Context, c *store.Certificate) ([]byte, er
 				card.Logo = img
 			}
 		} else {
-			s.log.Warn("og logo", "asset", id, "err", err)
+			s.log.WarnContext(ctx, "og logo", "asset", id, "err", err)
 		}
 	}
 	return ogimage.Render(card)
@@ -153,7 +153,7 @@ func (s *Server) handleAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		s.log.Error("get asset", "err", err)
+		s.log.ErrorContext(r.Context(), "get asset", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -273,7 +273,7 @@ func (s *Server) handleHome(w http.ResponseWriter, r *http.Request) {
 		s.handleVerify(w, r)
 		return
 	}
-	s.render(w, http.StatusOK, "landing.html", landingPage{Org: s.cfg.PlatformName, BaseURL: s.cfg.BaseURL,
+	s.render(w, r, http.StatusOK, "landing.html", landingPage{Org: s.cfg.PlatformName, BaseURL: s.cfg.BaseURL,
 		ContactEmail: s.cfg.ContactEmail})
 }
 
@@ -287,7 +287,7 @@ func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		}
 		p.Error = "That doesn't look like a certificate ID. IDs look like ZCW-7K3M9QF2XA: letters, a dash, then 10 characters."
 	}
-	s.render(w, http.StatusOK, "verify.html", p)
+	s.render(w, r, http.StatusOK, "verify.html", p)
 }
 
 // --- student claim flow -------------------------------------------------
@@ -305,12 +305,12 @@ type claimPage struct {
 func (s *Server) loadClaim(w http.ResponseWriter, r *http.Request) (*store.Certificate, bool) {
 	c, err := s.store.GetCertificateByClaimToken(r.Context(), r.PathValue("token"))
 	if errors.Is(err, store.ErrNotFound) {
-		s.message(w, http.StatusNotFound, "Link not valid",
+		s.message(w, r, http.StatusNotFound, "Link not valid",
 			"This certificate link is invalid or has been replaced. Contact your instructor for a new one.")
 		return nil, false
 	}
 	if err != nil {
-		s.log.Error("claim lookup", "err", err)
+		s.log.ErrorContext(r.Context(), "claim lookup", "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return nil, false
 	}
@@ -340,7 +340,7 @@ func (s *Server) handleClaim(w http.ResponseWriter, r *http.Request) {
 	}
 	p.NoIndex = true
 	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, http.StatusOK, "claim.html", p)
+	s.render(w, r, http.StatusOK, "claim.html", p)
 }
 
 func (s *Server) handleClaimUpdate(w http.ResponseWriter, r *http.Request) {
