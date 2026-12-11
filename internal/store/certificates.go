@@ -15,6 +15,8 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+
+	"certsforever/internal/stagehooks"
 )
 
 // Issuer is the client that issued a certificate, as shown on public pages.
@@ -299,6 +301,7 @@ func (s *Store) IssueAndNotify(ctx context.Context, sc Scope, reqs []IssueReques
 	results := make([]IssueResult, 0, len(reqs))
 
 	for i, r := range reqs {
+		stagehooks.ImportRow(ctx, i)
 		email := strings.TrimSpace(r.Email)
 		name := strings.TrimSpace(r.FullName)
 		slug := strings.ToLower(strings.TrimSpace(r.CourseSlug))
