@@ -17,6 +17,7 @@ import (
 	"certsforever/internal/config"
 	"certsforever/internal/emails"
 	"certsforever/internal/mail"
+	"certsforever/internal/obs"
 	"certsforever/internal/outbox"
 	"certsforever/internal/secretbox"
 	"certsforever/internal/store"
@@ -37,7 +38,8 @@ func newHarness(t *testing.T) *harness { return newHarnessWith(t, nil) }
 type harnessOpts struct {
 	noEmail  bool // run with email off (no queue), like production without SMTP
 	cfg      func(*config.Config)
-	resolver Resolver // DNS for the domain check
+	resolver Resolver  // DNS for the domain check
+	logOut   io.Writer // when set, JSON logs go here (as in production)
 }
 
 func newHarnessWith(t *testing.T, o *harnessOpts) *harness {
@@ -57,6 +59,9 @@ func newHarnessWith(t *testing.T, o *harnessOpts) *harness {
 		o.cfg(&cfg)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if o.logOut != nil {
+		log = slog.New(obs.NewLogHandler(slog.NewJSONHandler(o.logOut, nil), "test"))
+	}
 	rec := &mail.Recorder{}
 	box, _ := secretbox.New(cfg.MasterKey)
 	var q *outbox.Queue

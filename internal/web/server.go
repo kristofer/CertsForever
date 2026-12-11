@@ -20,6 +20,7 @@ import (
 
 	"certsforever/internal/buildinfo"
 	"certsforever/internal/config"
+	"certsforever/internal/obs"
 	"certsforever/internal/outbox"
 	"certsforever/internal/ratelimit"
 	"certsforever/internal/secretbox"
@@ -246,7 +247,7 @@ func (s *Server) routes() {
 
 // Handler returns the root handler with middleware applied.
 func (s *Server) Handler() http.Handler {
-	return s.logRequests(securityHeaders(s.hostRouter(s.mux)))
+	return obs.RequestIDMiddleware(s.logRequests(securityHeaders(s.hostRouter(s.mux))))
 }
 
 // handleReady reports whether the server can serve traffic: both database
@@ -259,7 +260,7 @@ func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 	v, err := s.store.Health(ctx)
 	w.Header().Set("Cache-Control", "no-store")
 	if err != nil {
-		s.log.Error("readiness check failed", "err", err)
+		s.log.ErrorContext(r.Context(), "readiness check failed", "err", err)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "unavailable", "version": info.Version})
 		return
 	}
@@ -299,15 +300,43 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		if (path == "/readyz" || path == "/healthz") && rec.status == http.StatusOK {
 			return // health probes every few seconds would drown the log
 		}
-		// Never log secrets that live in paths: claim and sign-in tokens.
-		if strings.HasPrefix(path, "/claim/") {
-			path = "/claim/…"
-		} else if strings.HasPrefix(path, "/login/") && path != "/login/totp" {
-			path = "/login/…"
-		}
-		s.log.Info("http", "method", r.Method, "path", path, "status", rec.status,
-			"dur_ms", time.Since(start).Milliseconds())
+		s.log.InfoContext(r.Context(), "http", "method", r.Method, "route", routeOf(r), "path", redactPath(path),
+			"status", rec.status, "dur_ms", time.Since(start).Milliseconds())
 	})
+}
+
+// redactPath hides secrets that live in paths: claim and sign-in tokens.
+//
+// Parameters: p is a request path. Returns p, or "/claim/…" or "/login/…"
+// when it carries a token.
+func redactPath(p string) string {
+	if strings.HasPrefix(p, "/claim/") {
+		return "/claim/…"
+	}
+	if strings.HasPrefix(p, "/login/") && p != "/login/totp" {
+		return "/login/…"
+	}
+	return p
+}
+
+// routeOf returns the route pattern the mux matched for r, without its
+// method: "GET /c/{id}" becomes "/c/{id}" and "GET /{$}" becomes "/". The
+// mux sets r.Pattern on the request it routes, so call this after it ran.
+//
+// Parameters: r is the routed request. Returns the route, or "" when no
+// pattern matched.
+func routeOf(r *http.Request) string {
+	p := r.Pattern
+	if i := strings.IndexByte(p, ' '); i >= 0 {
+		p = p[i+1:]
+	}
+	if i := strings.IndexByte(p, '/'); i > 0 {
+		p = p[i:] // drop a host prefix
+	}
+	if p == "/{$}" {
+		return "/"
+	}
+	return strings.TrimSuffix(p, "{$}")
 }
 
 // admin guards the JSON API with CERTS_ADMIN_TOKEN, a platform-level
@@ -360,10 +389,10 @@ func (s *Server) issuerBase(c *store.Certificate) base {
 	return b
 }
 
-func (s *Server) render(w http.ResponseWriter, status int, page string, data any) {
+func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, page string, data any) {
 	var buf bytes.Buffer
 	if err := s.pages[page].ExecuteTemplate(&buf, "layout", data); err != nil {
-		s.log.Error("render", "page", page, "err", err)
+		s.log.ErrorContext(r.Context(), "render", "page", page, "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -377,10 +406,10 @@ type messagePage struct {
 	Title, Body string
 }
 
-func (s *Server) message(w http.ResponseWriter, status int, title, body string) {
+func (s *Server) message(w http.ResponseWriter, r *http.Request, status int, title, body string) {
 	p := messagePage{base: s.platformBase(), Title: title, Body: body}
 	p.NoIndex = true
-	s.render(w, status, "message.html", p)
+	s.render(w, r, status, "message.html", p)
 }
 
 func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
@@ -388,7 +417,7 @@ func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
 		Body: "We couldn't find a public certificate with that ID. Check the ID and try again, " +
 			"or ask the certificate holder for their verification link."}
 	p.NoIndex = true
-	s.render(w, http.StatusNotFound, "message.html", p)
+	s.render(w, r, http.StatusNotFound, "message.html", p)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -470,6 +499,6 @@ func referrerHost(r *http.Request) string {
 
 func (s *Server) track(r *http.Request, certID string, kind store.EventKind) {
 	if err := s.store.RecordEvent(r.Context(), certID, kind, referrerHost(r)); err != nil {
-		s.log.Warn("record event", "kind", kind, "err", err)
+		s.log.WarnContext(r.Context(), "record event", "kind", kind, "err", err)
 	}
 }

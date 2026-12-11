@@ -45,6 +45,7 @@ import (
 	"certsforever/internal/emails"
 	"certsforever/internal/importer"
 	"certsforever/internal/mail"
+	"certsforever/internal/obs"
 	"certsforever/internal/outbox"
 	"certsforever/internal/secretbox"
 	"certsforever/internal/store"
@@ -159,7 +160,7 @@ func openStore(ctx context.Context, cfg config.Config, log *slog.Logger) (*store
 }
 
 func serve(ctx context.Context, cfg config.Config) error {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	log := slog.New(obs.NewLogHandler(slog.NewJSONHandler(os.Stdout, nil), buildinfo.Version))
 	info := buildinfo.Get()
 	log.Info("starting", "version", info.Version, "commit", info.Commit, "go", info.Go, "env", cfg.Env)
 	if retired := config.RetiredInUse(); len(retired) > 0 {

@@ -86,7 +86,7 @@ func (s *Server) loadSession(r *http.Request) *auth {
 	sess, err := s.store.GetSession(r.Context(), c.Value)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
-			s.log.Error("load session", "err", err)
+			s.log.ErrorContext(r.Context(), "load session", "err", err)
 		}
 		return nil
 	}
@@ -126,7 +126,7 @@ func (s *Server) user(h authedHandler) http.HandlerFunc {
 			if r.Method == http.MethodGet {
 				http.Redirect(w, r, "/login", http.StatusSeeOther)
 			} else {
-				s.message(w, http.StatusForbidden, "Signed out", "Your session has ended. Sign in again.")
+				s.message(w, r, http.StatusForbidden, "Signed out", "Your session has ended. Sign in again.")
 			}
 			return
 		}
@@ -140,7 +140,7 @@ func (s *Server) user(h authedHandler) http.HandlerFunc {
 			return
 		}
 		if r.Method == http.MethodPost && (!s.sameOrigin(r) || !s.checkCSRF(r, a)) {
-			s.message(w, http.StatusForbidden, "Request blocked",
+			s.message(w, r, http.StatusForbidden, "Request blocked",
 				"That form had expired or came from another site. Go back, reload the page and try again.")
 			return
 		}
@@ -152,7 +152,7 @@ func (s *Server) user(h authedHandler) http.HandlerFunc {
 func (s *Server) super(h authedHandler) http.HandlerFunc {
 	return s.user(func(w http.ResponseWriter, r *http.Request, a *auth) {
 		if !a.user.IsSuper {
-			s.message(w, http.StatusForbidden, "Not allowed", "This area is for platform administrators.")
+			s.message(w, r, http.StatusForbidden, "Not allowed", "This area is for platform administrators.")
 			return
 		}
 		h(w, r, a)
@@ -169,25 +169,25 @@ func (s *Server) client(h clientHandler) http.HandlerFunc {
 	return s.user(func(w http.ResponseWriter, r *http.Request, a *auth) {
 		sc, err := s.store.Scope(r.Context(), r.PathValue("client"))
 		if errors.Is(err, store.ErrNotFound) {
-			s.message(w, http.StatusNotFound, "Not found", "There's nothing here.")
+			s.message(w, r, http.StatusNotFound, "Not found", "There's nothing here.")
 			return
 		}
 		if err != nil {
-			s.serverError(w, err)
+			s.serverError(w, r, err)
 			return
 		}
 		member, err := s.store.IsMember(r.Context(), sc, a.user.ID)
 		if err != nil {
-			s.serverError(w, err)
+			s.serverError(w, r, err)
 			return
 		}
 		if !member && !a.user.IsSuper {
-			s.message(w, http.StatusNotFound, "Not found", "There's nothing here.")
+			s.message(w, r, http.StatusNotFound, "Not found", "There's nothing here.")
 			return
 		}
 		if !member && a.sess.ActingClientID != sc.Client().ID {
 			if r.Method != http.MethodGet {
-				s.message(w, http.StatusForbidden, "Not acting as this client",
+				s.message(w, r, http.StatusForbidden, "Not acting as this client",
 					"Open the client's console and choose to act as it first.")
 				return
 			}
@@ -199,9 +199,9 @@ func (s *Server) client(h clientHandler) http.HandlerFunc {
 	})
 }
 
-func (s *Server) serverError(w http.ResponseWriter, err error) {
-	s.log.Error("request failed", "err", err)
-	s.message(w, http.StatusInternalServerError, "Something went wrong", "Please try again in a moment.")
+func (s *Server) serverError(w http.ResponseWriter, r *http.Request, err error) {
+	s.log.ErrorContext(r.Context(), "request failed", "err", err)
+	s.message(w, r, http.StatusInternalServerError, "Something went wrong", "Please try again in a moment.")
 }
 
 // auditAs records an action by a non-person actor (e.g. "bounce-webhook").
@@ -209,7 +209,7 @@ func (s *Server) auditAs(r *http.Request, actor string, sc store.Scope, action, 
 	e := store.AuditEntry{Actor: actor, Action: action, TargetType: targetType, TargetID: targetID,
 		Details: details, IP: s.clientIP(r)}
 	if err := s.store.Audit(r.Context(), sc, e); err != nil {
-		s.log.Error("audit write failed", "action", action, "err", err)
+		s.log.ErrorContext(r.Context(), "audit write failed", "action", action, "err", err)
 	}
 }
 
@@ -229,7 +229,7 @@ func (s *Server) audit(r *http.Request, a *auth, sc store.Scope, action, targetT
 		e.Actor = "anonymous"
 	}
 	if err := s.store.Audit(r.Context(), sc, e); err != nil {
-		s.log.Error("audit write failed", "action", action, "err", err)
+		s.log.ErrorContext(r.Context(), "audit write failed", "action", action, "err", err)
 	}
 }
 
@@ -259,43 +259,43 @@ func (s *Server) handleLoginForm(w http.ResponseWriter, r *http.Request) {
 	}
 	p := loginPage{base: s.platformBase(), SignedOut: r.URL.Query().Has("signed_out"), NoMail: !s.mailConfigured()}
 	p.NoIndex = true
-	s.render(w, http.StatusOK, "login.html", p)
+	s.render(w, r, http.StatusOK, "login.html", p)
 }
 
 func (s *Server) handleLoginRequest(w http.ResponseWriter, r *http.Request) {
 	p := loginPage{base: s.platformBase(), NoMail: !s.mailConfigured()}
 	p.NoIndex = true
 	if !s.sameOrigin(r) {
-		s.message(w, http.StatusForbidden, "Request blocked", "That form came from another site.")
+		s.message(w, r, http.StatusForbidden, "Request blocked", "That form came from another site.")
 		return
 	}
 	email, err := store.NormalizeEmail(r.FormValue("email"))
 	if err != nil {
 		p.Error = "Enter the email address you were invited with."
-		s.render(w, http.StatusBadRequest, "login.html", p)
+		s.render(w, r, http.StatusBadRequest, "login.html", p)
 		return
 	}
 	p.Email, p.Sent = email, true
 	if !s.limits.loginIP.Allow(s.clientIP(r)) || !s.limits.loginEmail.Allow(strings.ToLower(email)) {
 		// Same response as success: don't help anyone probe or flood.
-		s.render(w, http.StatusOK, "login.html", p)
+		s.render(w, r, http.StatusOK, "login.html", p)
 		return
 	}
 	// The lookup, link and queueing happen after the response, so how long
 	// it takes doesn't reveal whether the address has an account.
 	if s.mailConfigured() {
-		go s.queueSignIn(email)
+		go s.queueSignIn(context.WithoutCancel(r.Context()), email)
 	}
-	s.render(w, http.StatusOK, "login.html", p)
+	s.render(w, r, http.StatusOK, "login.html", p)
 }
 
-func (s *Server) queueSignIn(email string) {
+func (s *Server) queueSignIn(ctx context.Context, email string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	u, err := s.store.GetUserByEmail(ctx, email)
 	if err != nil || u.Disabled {
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			s.log.Error("login lookup", "err", err)
+			s.log.ErrorContext(ctx, "login lookup", "err", err)
 		}
 		return
 	}
@@ -308,14 +308,14 @@ func (s *Server) queueSignIn(email string) {
 		}
 	}
 	if err != nil {
-		s.log.Error("queue sign-in email", "err", err)
+		s.log.ErrorContext(ctx, "queue sign-in email", "err", err)
 	}
 }
 
 func (s *Server) handleLoginLink(w http.ResponseWriter, r *http.Request) {
 	u, err := s.store.PeekLoginToken(r.Context(), r.PathValue("token"))
 	if err != nil {
-		s.message(w, http.StatusNotFound, "Link expired",
+		s.message(w, r, http.StatusNotFound, "Link expired",
 			"This sign-in link has expired or was already used. Request a new one from the sign-in page.")
 		return
 	}
@@ -326,17 +326,17 @@ func (s *Server) handleLoginLink(w http.ResponseWriter, r *http.Request) {
 	// and browsers still send a real Origin on the form post. With
 	// no-referrer, Chrome sends "Origin: null" and sign-in would be blocked.
 	w.Header().Set("Referrer-Policy", "same-origin")
-	s.render(w, http.StatusOK, "login_confirm.html", p)
+	s.render(w, r, http.StatusOK, "login_confirm.html", p)
 }
 
 func (s *Server) handleLoginConsume(w http.ResponseWriter, r *http.Request) {
 	if !s.sameOrigin(r) || !s.limits.linkIP.Allow(s.clientIP(r)) {
-		s.message(w, http.StatusForbidden, "Request blocked", "Please wait a moment and try again.")
+		s.message(w, r, http.StatusForbidden, "Request blocked", "Please wait a moment and try again.")
 		return
 	}
 	u, purpose, err := s.store.ConsumeLoginToken(r.Context(), r.PathValue("token"))
 	if err != nil {
-		s.message(w, http.StatusNotFound, "Link expired",
+		s.message(w, r, http.StatusNotFound, "Link expired",
 			"This sign-in link has expired or was already used. Request a new one from the sign-in page.")
 		return
 	}
@@ -346,7 +346,7 @@ func (s *Server) handleLoginConsume(w http.ResponseWriter, r *http.Request) {
 	}
 	sid, sess, err := s.store.CreateSession(r.Context(), u.ID, false, s.clientIP(r), r.UserAgent())
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.setSessionCookie(w, sid, int(store.SessionMax.Seconds()))
@@ -388,7 +388,7 @@ func (s *Server) handleTOTPForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := totpPage{base: s.consoleBase(a)}
-	s.render(w, http.StatusOK, "totp.html", p)
+	s.render(w, r, http.StatusOK, "totp.html", p)
 }
 
 func (s *Server) handleTOTPVerify(w http.ResponseWriter, r *http.Request) {
@@ -399,22 +399,22 @@ func (s *Server) handleTOTPVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	p := totpPage{base: s.consoleBase(a)}
 	if !s.sameOrigin(r) || !s.checkCSRF(r, a) {
-		s.message(w, http.StatusForbidden, "Request blocked", "Reload the page and try again.")
+		s.message(w, r, http.StatusForbidden, "Request blocked", "Reload the page and try again.")
 		return
 	}
 	if !s.limits.totp.Allow(strconv.FormatInt(a.user.ID, 10)) {
 		p.Error = "Too many attempts. Wait a few minutes and try again."
-		s.render(w, http.StatusTooManyRequests, "totp.html", p)
+		s.render(w, r, http.StatusTooManyRequests, "totp.html", p)
 		return
 	}
 	if !s.verifyTOTP(r, a.user.ID, r.FormValue("code")) {
 		s.audit(r, a, store.Scope{}, "auth.totp_failed", "user", a.user.Email, nil)
 		p.Error = "That code didn't work. Check your authenticator app and try the current code."
-		s.render(w, http.StatusUnauthorized, "totp.html", p)
+		s.render(w, r, http.StatusUnauthorized, "totp.html", p)
 		return
 	}
 	if err := s.store.MarkSessionTOTPVerified(r.Context(), a.sid); err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	http.Redirect(w, r, s.homeFor(a.user), http.StatusSeeOther)
@@ -433,7 +433,7 @@ func (s *Server) verifyTOTP(r *http.Request, userID int64, code string) bool {
 	}
 	secret, err := s.box.Open(sealed, totpAD(userID))
 	if err != nil {
-		s.log.Error("TOTP secret can't be decrypted (was CERTS_MASTER_KEY changed?)", "user", userID)
+		s.log.ErrorContext(r.Context(), "TOTP secret can't be decrypted (was CERTS_MASTER_KEY changed?)", "user", userID)
 		return false
 	}
 	counter, ok := totp.Verify(string(secret), code, time.Now(), 1)
@@ -449,10 +449,10 @@ func (s *Server) handleTOTPSetup(w http.ResponseWriter, r *http.Request, a *auth
 		return
 	}
 	secret := totp.NewSecret()
-	s.renderTOTPSetup(w, a, secret, "", http.StatusOK)
+	s.renderTOTPSetup(w, r, a, secret, "", http.StatusOK)
 }
 
-func (s *Server) renderTOTPSetup(w http.ResponseWriter, a *auth, secret, errMsg string, status int) {
+func (s *Server) renderTOTPSetup(w http.ResponseWriter, r *http.Request, a *auth, secret, errMsg string, status int) {
 	p := totpPage{
 		base:   s.consoleBase(a),
 		Error:  errMsg,
@@ -461,7 +461,7 @@ func (s *Server) renderTOTPSetup(w http.ResponseWriter, a *auth, secret, errMsg 
 		URI:    totp.URI(s.cfg.PlatformName, a.user.Email, secret),
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, status, "totp_setup.html", p)
+	s.render(w, r, status, "totp_setup.html", p)
 }
 
 func (s *Server) handleTOTPEnroll(w http.ResponseWriter, r *http.Request, a *auth) {
@@ -479,20 +479,20 @@ func (s *Server) handleTOTPEnroll(w http.ResponseWriter, r *http.Request, a *aut
 		return
 	}
 	if !s.limits.totp.Allow(strconv.FormatInt(a.user.ID, 10)) {
-		s.renderTOTPSetup(w, a, string(secret), "Too many attempts. Wait a few minutes.", http.StatusTooManyRequests)
+		s.renderTOTPSetup(w, r, a, string(secret), "Too many attempts. Wait a few minutes.", http.StatusTooManyRequests)
 		return
 	}
 	counter, ok := totp.Verify(string(secret), r.FormValue("code"), time.Now(), 1)
 	if !ok {
-		s.renderTOTPSetup(w, a, string(secret), "That code didn't match. Make sure the key was entered correctly and try the current code.", http.StatusBadRequest)
+		s.renderTOTPSetup(w, r, a, string(secret), "That code didn't match. Make sure the key was entered correctly and try the current code.", http.StatusBadRequest)
 		return
 	}
 	if err := s.store.EnableTOTP(r.Context(), a.user.ID, s.box.Seal(secret, totpAD(a.user.ID)), counter); err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	if err := s.store.MarkSessionTOTPVerified(r.Context(), a.sid); err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, store.Scope{}, "auth.totp_enabled", "user", a.user.Email, nil)
@@ -502,7 +502,7 @@ func (s *Server) handleTOTPEnroll(w http.ResponseWriter, r *http.Request, a *aut
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if a := s.loadSession(r); a != nil {
 		if !s.sameOrigin(r) || !s.checkCSRF(r, a) {
-			s.message(w, http.StatusForbidden, "Request blocked", "Reload the page and try again.")
+			s.message(w, r, http.StatusForbidden, "Request blocked", "Reload the page and try again.")
 			return
 		}
 		s.store.DeleteSession(r.Context(), a.sid)

@@ -93,10 +93,10 @@ func (s *Server) handleClientConsole(w http.ResponseWriter, r *http.Request, a *
 		}
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, http.StatusOK, "c_overview.html", p)
+	s.render(w, r, http.StatusOK, "c_overview.html", p)
 }
 
 // --- certificates ----------------------------------------------------------------
@@ -143,7 +143,7 @@ func (s *Server) handleCertList(w http.ResponseWriter, r *http.Request, a *auth,
 		p.Courses, err = s.store.ListCourses(r.Context(), sc)
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	link := func(page int) string {
@@ -158,14 +158,14 @@ func (s *Server) handleCertList(w http.ResponseWriter, r *http.Request, a *auth,
 		p.Next = link(p.Page + 1)
 	}
 	p.Export = filterQuery(p.Filter).Encode()
-	s.render(w, http.StatusOK, "c_certs.html", p)
+	s.render(w, r, http.StatusOK, "c_certs.html", p)
 }
 
 // handleCertExport downloads the filtered certificates as CSV or JSON.
 func (s *Server) handleCertExport(w http.ResponseWriter, r *http.Request, a *auth, sc store.Scope) {
 	certs, _, err := s.store.SearchCertificates(r.Context(), sc, certFilter(r.URL.Query()))
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "certificates.export", "", "", map[string]any{"rows": len(certs), "format": r.URL.Query().Get("format")})
@@ -223,11 +223,11 @@ func (s *Server) renderCertDetail(w http.ResponseWriter, r *http.Request, a *aut
 	ctx := r.Context()
 	c, err := s.store.GetClientCertificate(ctx, sc, r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
-		s.message(w, http.StatusNotFound, "Not found", "There's no certificate with that ID here.")
+		s.message(w, r, http.StatusNotFound, "Not found", "There's no certificate with that ID here.")
 		return
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	p := certDetailPage{clientBase: s.clientBase(r, a, sc, "certificates"), Cert: c, URL: s.certURL(c),
@@ -247,10 +247,10 @@ func (s *Server) renderCertDetail(w http.ResponseWriter, r *http.Request, a *aut
 		}
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, status, "c_cert.html", p)
+	s.render(w, r, status, "c_cert.html", p)
 }
 
 func (s *Server) handleCertRevoke(w http.ResponseWriter, r *http.Request, a *auth, sc store.Scope) {
@@ -264,7 +264,7 @@ func (s *Server) handleCertRevoke(w http.ResponseWriter, r *http.Request, a *aut
 			s.renderCertDetail(w, r, a, sc, "It's already revoked.", "", http.StatusConflict)
 			return
 		}
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "certificate.revoke", "certificate", id, map[string]any{"reason": reason})
@@ -279,11 +279,11 @@ func (s *Server) handleCertName(w http.ResponseWriter, r *http.Request, a *auth,
 		return
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		s.message(w, http.StatusNotFound, "Not found", "There's no certificate with that ID here.")
+		s.message(w, r, http.StatusNotFound, "Not found", "There's no certificate with that ID here.")
 		return
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	c, _ := s.store.GetClientCertificate(r.Context(), sc, id)
@@ -308,7 +308,7 @@ func (s *Server) handleCertResend(w http.ResponseWriter, r *http.Request, a *aut
 		return
 	}
 	if err != nil {
-		s.storeOrServerError(w, err)
+		s.storeOrServerError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "certificate.claim_link", "certificate", id, map[string]any{"emailed": true})
@@ -336,12 +336,12 @@ func (s *Server) resendClaimLink(ctx context.Context, sc store.Scope, id string)
 	return err
 }
 
-func (s *Server) storeOrServerError(w http.ResponseWriter, err error) {
+func (s *Server) storeOrServerError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, store.ErrNotFound) {
-		s.message(w, http.StatusNotFound, "Not found", "There's nothing here.")
+		s.message(w, r, http.StatusNotFound, "Not found", "There's nothing here.")
 		return
 	}
-	s.serverError(w, err)
+	s.serverError(w, r, err)
 }
 
 // --- issue -------------------------------------------------------------------------
@@ -371,10 +371,10 @@ func (s *Server) renderIssue(w http.ResponseWriter, r *http.Request, a *auth, sc
 	}
 	var err error
 	if p.Courses, err = s.store.ListCourses(r.Context(), sc); err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, status, "c_issue.html", p)
+	s.render(w, r, status, "c_issue.html", p)
 }
 
 // readIssueCSV takes the CSV from an uploaded file, or else the text field.
@@ -415,7 +415,7 @@ func (s *Server) handleIssuePreview(w http.ResponseWriter, r *http.Request, a *a
 		return
 	}
 	if p.Preview, err = s.store.PreviewIssue(r.Context(), sc, reqs); err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.renderIssue(w, r, a, sc, p, http.StatusOK)
@@ -434,7 +434,7 @@ func (s *Server) handleIssue(w http.ResponseWriter, r *http.Request, a *auth, sc
 		return
 	}
 	if p.Preview, err = s.store.PreviewIssue(r.Context(), sc, reqs); err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	if !p.Preview.OK() {
@@ -460,7 +460,7 @@ func (s *Server) handleIssue(w http.ResponseWriter, r *http.Request, a *auth, sc
 		return
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	issued := 0
@@ -491,10 +491,10 @@ func (s *Server) handleCohorts(w http.ResponseWriter, r *http.Request, a *auth, 
 	p := cohortsPage{clientBase: s.clientBase(r, a, sc, "cohorts")}
 	var err error
 	if p.Cohorts, err = s.store.ListCohorts(r.Context(), sc); err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, http.StatusOK, "c_cohorts.html", p)
+	s.render(w, r, http.StatusOK, "c_cohorts.html", p)
 }
 
 type rosterPage struct {
@@ -533,14 +533,14 @@ func (s *Server) renderRoster(w http.ResponseWriter, r *http.Request, a *auth, s
 		p.EmailState, err = s.store.LatestEmailStatus(r.Context(), sc, ids)
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	if len(p.Certs) == 0 {
-		s.message(w, http.StatusNotFound, "Not found", "There's no cohort by that name here.")
+		s.message(w, r, http.StatusNotFound, "Not found", "There's no cohort by that name here.")
 		return
 	}
-	s.render(w, status, "c_roster.html", p)
+	s.render(w, r, status, "c_roster.html", p)
 }
 
 // handleRemind emails everyone in a cohort who hasn't opened their link,
@@ -553,7 +553,7 @@ func (s *Server) handleRemind(w http.ResponseWriter, r *http.Request, a *auth, s
 	}
 	sent, skipped, err := s.remindCohort(r.Context(), sc, q.Get("course"), q.Get("cohort"))
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "cohort.remind", "cohort", q.Get("course")+"/"+q.Get("cohort"), map[string]any{"sent": sent, "skipped": skipped})
@@ -589,7 +589,7 @@ func (s *Server) renderCourses(w http.ResponseWriter, r *http.Request, a *auth, 
 		p.Designs, err = s.store.ListDesigns(r.Context(), sc)
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	if p.Editing && p.Edit.Title == "" && errMsg == "" {
@@ -600,11 +600,11 @@ func (s *Server) renderCourses(w http.ResponseWriter, r *http.Request, a *auth, 
 			}
 		}
 		if !found {
-			s.message(w, http.StatusNotFound, "Not found", "There's no course by that name here.")
+			s.message(w, r, http.StatusNotFound, "Not found", "There's no course by that name here.")
 			return
 		}
 	}
-	s.render(w, status, "c_courses.html", p)
+	s.render(w, r, status, "c_courses.html", p)
 }
 
 func splitSkills(v string) []string {
@@ -623,7 +623,7 @@ func (s *Server) handleCourseSave(w http.ResponseWriter, r *http.Request, a *aut
 	}
 	if editing {
 		if _, err := s.store.GetCourse(r.Context(), sc, c.Slug); err != nil {
-			s.storeOrServerError(w, err)
+			s.storeOrServerError(w, r, err)
 			return
 		}
 	} else if _, err := s.store.GetCourse(r.Context(), sc, c.Slug); err == nil {
@@ -635,7 +635,7 @@ func (s *Server) handleCourseSave(w http.ResponseWriter, r *http.Request, a *aut
 			fail(msg)
 			return
 		}
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	if err := s.store.SetCourseDesign(r.Context(), sc, c.Slug, designID); err != nil {
@@ -643,7 +643,7 @@ func (s *Server) handleCourseSave(w http.ResponseWriter, r *http.Request, a *aut
 			fail(msg)
 			return
 		}
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "course.save", "course", strings.ToLower(c.Slug), map[string]any{"title": c.Title, "design_id": designID})
@@ -658,7 +658,7 @@ func (s *Server) handleCourseDelete(w http.ResponseWriter, r *http.Request, a *a
 		return
 	}
 	if err != nil {
-		s.storeOrServerError(w, err)
+		s.storeOrServerError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "course.delete", "course", slug, nil)
@@ -676,10 +676,10 @@ func (s *Server) handleDesigns(w http.ResponseWriter, r *http.Request, a *auth, 
 	p := designsPage{clientBase: s.clientBase(r, a, sc, "designs")}
 	var err error
 	if p.Designs, err = s.store.ListDesigns(r.Context(), sc); err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, http.StatusOK, "c_designs.html", p)
+	s.render(w, r, http.StatusOK, "c_designs.html", p)
 }
 
 type designPage struct {
@@ -694,7 +694,7 @@ func (s *Server) handleDesignForm(w http.ResponseWriter, r *http.Request, a *aut
 	if idv := r.PathValue("design"); idv != "" {
 		got, err := s.loadDesign(r, sc, idv)
 		if err != nil {
-			s.storeOrServerError(w, err)
+			s.storeOrServerError(w, r, err)
 			return
 		}
 		d = *got
@@ -714,7 +714,7 @@ func (s *Server) renderDesign(w http.ResponseWriter, r *http.Request, a *auth, s
 	p := designPage{clientBase: s.clientBase(r, a, sc, "designs"), Design: d}
 	p.Error = errMsg
 	copy(p.Sigs[:], d.Signatories)
-	s.render(w, status, "c_design.html", p)
+	s.render(w, r, status, "c_design.html", p)
 }
 
 // upload normalizes and stores an uploaded image field; "" if none was sent.
@@ -744,14 +744,14 @@ func (s *Server) upload(r *http.Request, sc store.Scope, field, kind string) (st
 func (s *Server) handleDesignSave(w http.ResponseWriter, r *http.Request, a *auth, sc store.Scope) {
 	r.Body = http.MaxBytesReader(w, r.Body, 3*imgnorm.MaxUpload+1<<20)
 	if err := r.ParseMultipartForm(1 << 20); err != nil && !errors.Is(err, http.ErrNotMultipart) {
-		s.message(w, http.StatusRequestEntityTooLarge, "Too large", "Images can be up to 2 MB each.")
+		s.message(w, r, http.StatusRequestEntityTooLarge, "Too large", "Images can be up to 2 MB each.")
 		return
 	}
 	var d store.Design
 	if idv := r.PathValue("design"); idv != "" {
 		got, err := s.loadDesign(r, sc, idv)
 		if err != nil {
-			s.storeOrServerError(w, err)
+			s.storeOrServerError(w, r, err)
 			return
 		}
 		d = *got
@@ -766,7 +766,7 @@ func (s *Server) handleDesignSave(w http.ResponseWriter, r *http.Request, a *aut
 			s.renderDesign(w, r, a, sc, d, msg, http.StatusBadRequest)
 			return
 		}
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 	}
 	if r.FormValue("remove_logo") == "on" {
 		d.LogoAssetID = ""
@@ -812,7 +812,7 @@ func (s *Server) handleDesignDelete(w http.ResponseWriter, r *http.Request, a *a
 		return
 	}
 	if err != nil {
-		s.storeOrServerError(w, err)
+		s.storeOrServerError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "design.delete", "design", strconv.FormatInt(d.ID, 10), map[string]any{"name": d.Name})
@@ -840,7 +840,7 @@ func (s *Server) sampleCert(r *http.Request, sc store.Scope, d *store.Design) *s
 func (s *Server) handleDesignPreview(w http.ResponseWriter, r *http.Request, a *auth, sc store.Scope) {
 	d, err := s.loadDesign(r, sc, r.PathValue("design"))
 	if err != nil {
-		s.storeOrServerError(w, err)
+		s.storeOrServerError(w, r, err)
 		return
 	}
 	c := s.sampleCert(r, sc, d)
@@ -850,18 +850,18 @@ func (s *Server) handleDesignPreview(w http.ResponseWriter, r *http.Request, a *
 	}
 	p.NoIndex = true
 	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, http.StatusOK, "cert.html", p)
+	s.render(w, r, http.StatusOK, "cert.html", p)
 }
 
 func (s *Server) handleDesignPreviewPNG(w http.ResponseWriter, r *http.Request, a *auth, sc store.Scope) {
 	d, err := s.loadDesign(r, sc, r.PathValue("design"))
 	if err != nil {
-		s.storeOrServerError(w, err)
+		s.storeOrServerError(w, r, err)
 		return
 	}
 	png, err := s.renderOG(r.Context(), s.sampleCert(r, sc, d))
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
@@ -889,10 +889,10 @@ func (s *Server) renderTeam(w http.ResponseWriter, r *http.Request, a *auth, sc 
 		p.Audit, err = s.store.ListAudit(r.Context(), sc, 100)
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, status, "c_team.html", p)
+	s.render(w, r, status, "c_team.html", p)
 }
 
 // --- settings ---------------------------------------------------------------------------
@@ -904,7 +904,7 @@ type settingsPage struct {
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request, a *auth, sc store.Scope) {
 	p := settingsPage{clientBase: s.clientBase(r, a, sc, "settings"), Form: sc.Client()}
-	s.render(w, http.StatusOK, "c_settings.html", p)
+	s.render(w, r, http.StatusOK, "c_settings.html", p)
 }
 
 func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request, a *auth, sc store.Scope) {
@@ -918,10 +918,10 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request, a *a
 			p.Error = msg
 			p.Form.Name, p.Form.SiteURL, p.Form.Blurb = *in.Name, *in.SiteURL, *in.Blurb
 			p.Form.LinkedInOrgID, p.Form.ReplyTo, p.Form.SendReminders = *in.LinkedInOrgID, *in.ReplyTo, reminders
-			s.render(w, http.StatusBadRequest, "c_settings.html", p)
+			s.render(w, r, http.StatusBadRequest, "c_settings.html", p)
 			return
 		}
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "client.update", "client", sc.Client().Slug, map[string]any{"fields": []string{"name", "site_url",
@@ -947,11 +947,11 @@ func (s *Server) renderTokens(w http.ResponseWriter, r *http.Request, a *auth, s
 	p.Error = errMsg
 	var err error
 	if p.Tokens, err = s.store.ListAPITokens(r.Context(), sc); err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, status, "c_tokens.html", p)
+	s.render(w, r, status, "c_tokens.html", p)
 }
 
 // handleTokenCreate shows the new token once, in the response to the POST.
@@ -969,7 +969,7 @@ func (s *Server) handleTokenCreate(w http.ResponseWriter, r *http.Request, a *au
 		return
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "api_token.create", "api_token", meta.Prefix, map[string]any{"name": meta.Name})
@@ -980,7 +980,7 @@ func (s *Server) handleTokenRevoke(w http.ResponseWriter, r *http.Request, a *au
 	id, _ := strconv.ParseInt(r.PathValue("token"), 10, 64)
 	meta, err := s.store.RevokeAPIToken(r.Context(), sc, id)
 	if err != nil {
-		s.storeOrServerError(w, err)
+		s.storeOrServerError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "api_token.revoke", "api_token", meta.Prefix, map[string]any{"name": meta.Name})
