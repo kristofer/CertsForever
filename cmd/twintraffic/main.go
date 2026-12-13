@@ -32,7 +32,7 @@ func main() {
 	program := flag.String("program", "prog01", "program (client slug) that graduation imports go to")
 	course := flag.String("course", "c001", "course slug for graduation imports")
 	control := flag.String("control", "127.0.0.1:9091", "control listen address")
-	profile := flag.String("profile", "baseline", "starting profile: off, baseline or graduation")
+	profile := flag.String("profile", "baseline", "starting profile: off, light, baseline or graduation")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

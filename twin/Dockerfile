@@ -53,7 +53,7 @@ ENV CERTS_ENV=development \
     CERTS_ADMIN_TOKEN_FILE=/run/twin/admin-token \
     OTEL_SERVICE_NAME=laurelposts \
     OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 \
-    OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=production \
+    SCAENA_ENVIRONMENT=production \
     TRAFFIC_PROFILE=baseline
 USER app
 WORKDIR /data

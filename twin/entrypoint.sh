@@ -6,6 +6,12 @@
 set -euo pipefail
 : "${SCAENA_TEAM:?SCAENA_TEAM must name the team this twin belongs to}"
 : "${SCAENA_OTLP_ENDPOINT:?SCAENA_OTLP_ENDPOINT must point at the course collector}"
+export SCAENA_ENVIRONMENT="${SCAENA_ENVIRONMENT:-production}"
+case "$SCAENA_ENVIRONMENT" in
+  production|staging) ;;
+  *) echo "SCAENA_ENVIRONMENT must be production or staging, not ${SCAENA_ENVIRONMENT}" >&2; exit 2 ;;
+esac
+export OTEL_RESOURCE_ATTRIBUTES="deployment.environment.name=${SCAENA_ENVIRONMENT}"
 
 [ -f /data/certs.db ] || cp /seed/certs.db /data/certs.db
 umask 077
@@ -27,6 +33,13 @@ done
 twintraffic -base http://localhost:8080 -ids /seed/ids.txt \
   -admin-token-file /run/twin/admin-token -control-token-file /run/twin/control-token \
   -profile "${TRAFFIC_PROFILE}" &
+# Scaena adds the stage agent to its own build of this image. Its token is
+# never a container setting (every `exec` shell, the student's included,
+# inherits those): Scaena writes it to /run/twin/stage-token through exec's
+# standard input after starting the twin, and the agent waits for the file.
+if [ -x /usr/local/bin/stageagent ]; then
+  stageagent -token-file /run/twin/stage-token &
+fi
 
 wait -n
 exit $?

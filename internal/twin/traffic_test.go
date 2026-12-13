@@ -171,3 +171,19 @@ func TestControlWithEmptyTokenRefusesAll(t *testing.T) {
 		t.Fatalf("empty token: status %d, want 401", rec.Code)
 	}
 }
+
+// TestLightProfile checks the staging profile: a trickle of reads, no
+// imports or clicks.
+func TestLightProfile(t *testing.T) {
+	p, ok := Profiles["light"]
+	if !ok {
+		t.Fatal("no light profile")
+	}
+	if p.VerifyRPS != 0.5 || p.PageRPS != 1 || p.ImportRows != 0 || p.ClickRPS != 0 {
+		t.Fatalf("light = %+v; want VerifyRPS 0.5, PageRPS 1, no imports or clicks", p)
+	}
+	g := NewGenerator("http://127.0.0.1:1", nil, "", "prog01", "c001")
+	if err := g.SetProfile("light"); err != nil {
+		t.Fatalf("SetProfile(light) = %v", err)
+	}
+}
