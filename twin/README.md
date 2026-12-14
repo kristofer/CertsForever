@@ -9,7 +9,7 @@ run one on their own machine for practice.
 | --- | --- | --- |
 | `certsforever serve` | The app, as laurelposts.com, logging JSON to stdout and `/var/log/laurelposts/app.log` | 8080 |
 | `mailpit` | Fake email provider: catches every email the app sends | 8025 (web UI), 1025 (SMTP, local only) |
-| `twintraffic` | Synthetic users; control port takes `PUT /profile {"name": "off" \| "baseline" \| "graduation"}` with `Authorization: Bearer <contents of /run/twin/control-token>` | 9091 (local only) |
+| `twintraffic` | Synthetic users; control port takes `PUT /profile {"name": "off" \| "light" \| "baseline" \| "graduation"}` with `Authorization: Bearer <contents of /run/twin/control-token>` | 9091 (local only) |
 | `otelcol-contrib` | Sends traces, metrics and the log file to the course collector, tagged with the team | 4318 (local only) |
 
 ## Running it
@@ -23,8 +23,19 @@ docker compose -f twin/compose.yaml down -v         # remove it
 Grafana is on http://localhost:3000 and Mailpit on http://localhost:8025.
 
 Settings: `SCAENA_TEAM` (required) names the team; `SCAENA_OTLP_ENDPOINT`
-(required) is the course collector; `TRAFFIC_PROFILE` (default `baseline`)
-is the starting traffic.
+(required) is the course collector; `SCAENA_ENVIRONMENT` (`production`, the
+default, or `staging`) becomes `deployment.environment.name` on all
+telemetry, so one image serves both environments; `TRAFFIC_PROFILE` (default
+`baseline`; `light` for staging) is the starting traffic.
+
+## Stage agent
+
+Scaena builds its own image on top of this one that adds
+`/usr/local/bin/stageagent`; the entrypoint starts it when it is there. Its
+token is never a container setting, because every `exec` shell (the
+student's included) inherits those: Scaena writes it to
+`/run/twin/stage-token` (mode 0600, user `app`) through `exec`'s standard
+input after the twin starts.
 
 ## Users
 

@@ -24,7 +24,7 @@ processors:
         value: laurelposts
         action: upsert
       - key: deployment.environment.name
-        value: production
+        value: ${env:SCAENA_ENVIRONMENT}
         action: upsert
 
 exporters:

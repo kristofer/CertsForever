@@ -41,4 +41,29 @@ echo "ok   student can't switch the traffic profile"
 retry "student can query the database" "${compose[@]}" exec -T -u student twin \
   sqlite3 -readonly /data/certs.db 'select count(*) from certificates'
 retry "student shell has sqlite3 curl ps less jq" "${compose[@]}" exec -T -u student twin sh -c 'command -v sqlite3 curl ps less jq'
+
+# A staging twin: same image, different settings (design 5.11). The stage
+# token is written the way Scaena writes it: through exec's standard input.
+staging=twin-smoke-staging
+docker rm -f "$staging" >/dev/null 2>&1 || true
+"${compose[@]}" run -d --name "$staging" -e SCAENA_ENVIRONMENT=staging -e TRAFFIC_PROFILE=light twin >/dev/null
+trap 'docker rm -f "$staging" >/dev/null 2>&1 || true' EXIT
+retry "stage token written" sh -c "printf smoke-stage-token | docker exec -i -u app $staging sh -c 'umask 077; cat > /run/twin/stage-token'"
+retry "Loki has staging logs" sh -c \
+  "curl -fsG localhost:3100/loki/api/v1/query_range --data-urlencode 'query={service_name=\"laurelposts\", deployment_environment_name=\"staging\"}' --data-urlencode limit=1 | jq -e '.data.result | length > 0'"
+if docker exec -u student "$staging" cat /run/twin/stage-token >/dev/null 2>&1; then
+  echo "FAIL student can read the stage token"; exit 1
+fi
+echo "ok   student can't read the stage token"
+# Capture first: with pipefail, grep -q's early exit would fail the pipe.
+envs=$(docker exec -u student "$staging" sh -c 'cat /proc/[0-9]*/environ 2>/dev/null' | tr '\0' '\n' || true)
+if grep -q smoke-stage-token <<<"$envs"; then
+  echo "FAIL student can read the stage token from a process environment"; exit 1
+fi
+echo "ok   student can't read the stage token from any process environment"
+if out=$("${compose[@]}" run --rm -e SCAENA_ENVIRONMENT=qa twin 2>&1); then
+  echo "FAIL SCAENA_ENVIRONMENT=qa started"; exit 1
+fi
+echo "$out" | grep -q "must be production or staging" || { echo "FAIL qa: $out"; exit 1; }
+echo "ok   an unknown environment is refused"
 echo "all checks passed"

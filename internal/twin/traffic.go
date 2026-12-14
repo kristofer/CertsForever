@@ -30,6 +30,7 @@ type Profile struct {
 // the dry session.
 var Profiles = map[string]Profile{
 	"off":        {Name: "off"},
+	"light":      {Name: "light", VerifyRPS: 0.5, PageRPS: 1}, // staging
 	"baseline":   {Name: "baseline", VerifyRPS: 2, PageRPS: 5},
 	"graduation": {Name: "graduation", VerifyRPS: 2, PageRPS: 5, ImportRows: 4000, ClickRPS: 3, ClickFor: time.Hour},
 }
