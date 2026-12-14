@@ -63,16 +63,16 @@ type accountPage struct {
 func (s *Server) handleAccount(w http.ResponseWriter, r *http.Request, a *auth) {
 	clients, err := s.store.ClientsForUser(r.Context(), a.user.ID)
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, http.StatusOK, "account.html", accountPage{base: s.consoleBase(a), Notice: notice(r), Clients: clients})
+	s.render(w, r, http.StatusOK, "account.html", accountPage{base: s.consoleBase(a), Notice: notice(r), Clients: clients})
 }
 
 func (s *Server) handleSignOutElsewhere(w http.ResponseWriter, r *http.Request, a *auth) {
 	n, err := s.store.DeleteUserSessions(r.Context(), a.user.ID, a.sid)
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, store.Scope{}, "auth.sign_out_elsewhere", "user", a.user.Email, map[string]any{"sessions": n})
@@ -95,14 +95,14 @@ func (s *Server) handleAdminHome(w http.ResponseWriter, r *http.Request, a *auth
 		clients, err = s.store.ClientsForUser(r.Context(), a.user.ID)
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	if len(clients) == 1 && !a.user.IsSuper {
 		http.Redirect(w, r, "/admin/"+clients[0].Slug, http.StatusSeeOther)
 		return
 	}
-	s.render(w, http.StatusOK, "admin_home.html", adminHomePage{base: s.consoleBase(a), Clients: clients})
+	s.render(w, r, http.StatusOK, "admin_home.html", adminHomePage{base: s.consoleBase(a), Clients: clients})
 }
 
 // handleInviteMember adds a client admin and emails them a sign-in link.
@@ -116,7 +116,7 @@ func (s *Server) handleInviteMember(w http.ResponseWriter, r *http.Request, a *a
 		return
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	redirectNotice(w, r, "/admin/"+c.Slug+"/team", code)
@@ -164,7 +164,7 @@ func (s *Server) sendInvite(r *http.Request, u *store.User, subject, intro strin
 func (s *Server) handleRemoveMember(w http.ResponseWriter, r *http.Request, a *auth, sc store.Scope) {
 	id, err := strconv.ParseInt(r.PathValue("user"), 10, 64)
 	if err != nil {
-		s.message(w, http.StatusNotFound, "Not found", "There's nothing here.")
+		s.message(w, r, http.StatusNotFound, "Not found", "There's nothing here.")
 		return
 	}
 	u, err := s.store.GetUser(r.Context(), id)
@@ -172,11 +172,11 @@ func (s *Server) handleRemoveMember(w http.ResponseWriter, r *http.Request, a *a
 		err = s.store.RemoveMember(r.Context(), sc, id)
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		s.message(w, http.StatusNotFound, "Not found", "That person isn't an administrator here.")
+		s.message(w, r, http.StatusNotFound, "Not found", "That person isn't an administrator here.")
 		return
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "member.remove", "user", u.Email, nil)

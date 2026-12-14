@@ -86,7 +86,7 @@ func (s *Server) hostRouter(next http.Handler) http.Handler {
 			return
 		}
 		if err != nil {
-			s.log.Error("host lookup", "host", host, "err", err)
+			s.log.ErrorContext(r.Context(), "host lookup", "host", host, "err", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
@@ -155,7 +155,7 @@ func (s *Server) handleTLSAsk(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	} else if !errors.Is(err, store.ErrNotFound) {
-		s.log.Error("tls ask", "domain", d, "err", err)
+		s.log.ErrorContext(r.Context(), "tls ask", "domain", d, "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}

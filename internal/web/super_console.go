@@ -72,10 +72,10 @@ func (s *Server) handleSuper(w http.ResponseWriter, r *http.Request, a *auth) {
 		}
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, http.StatusOK, "super.html", p)
+	s.render(w, r, http.StatusOK, "super.html", p)
 }
 
 // --- clients --------------------------------------------------------------------
@@ -95,10 +95,10 @@ func (s *Server) renderSuperClients(w http.ResponseWriter, r *http.Request, a *a
 	p.Error = errMsg
 	var err error
 	if p.Clients, err = s.store.ListClientSummaries(r.Context()); err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, status, "s_clients.html", p)
+	s.render(w, r, status, "s_clients.html", p)
 }
 
 func optional(v string) *string {
@@ -132,12 +132,12 @@ func (s *Server) handleSuperCreateClient(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	sc, err := s.store.Scope(r.Context(), c.Slug)
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "client.create", "client", c.Slug, map[string]any{"name": c.Name, "id_prefix": c.IDPrefix})
@@ -151,7 +151,7 @@ func (s *Server) handleSuperCreateClient(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		if err != nil {
-			s.serverError(w, err)
+			s.serverError(w, r, err)
 			return
 		}
 	}
@@ -175,11 +175,11 @@ type superClientPage struct {
 func (s *Server) superScope(w http.ResponseWriter, r *http.Request) (store.Scope, bool) {
 	sc, err := s.store.Scope(r.Context(), r.PathValue("client"))
 	if errors.Is(err, store.ErrNotFound) {
-		s.message(w, http.StatusNotFound, "Not found", "There's no client by that name.")
+		s.message(w, r, http.StatusNotFound, "Not found", "There's no client by that name.")
 		return sc, false
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return sc, false
 	}
 	return sc, true
@@ -210,10 +210,10 @@ func (s *Server) renderSuperClient(w http.ResponseWriter, r *http.Request, a *au
 		}
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, status, "s_client.html", p)
+	s.render(w, r, status, "s_client.html", p)
 }
 
 func (s *Server) handleSuperClientSave(w http.ResponseWriter, r *http.Request, a *auth) {
@@ -235,7 +235,7 @@ func (s *Server) handleSuperClientSave(w http.ResponseWriter, r *http.Request, a
 			s.renderSuperClient(w, r, a, sc, msg, "", http.StatusBadRequest)
 			return
 		}
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "client.update", "client", sc.Client().Slug, map[string]any{"fields": changed})
@@ -253,7 +253,7 @@ func (s *Server) handleSuperClientStatus(w http.ResponseWriter, r *http.Request,
 			s.renderSuperClient(w, r, a, sc, msg, "", http.StatusBadRequest)
 			return
 		}
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	details := map[string]any{"status": status}
@@ -278,7 +278,7 @@ func (s *Server) handleSuperInviteMember(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	if code == "invited" {
@@ -298,7 +298,7 @@ func (s *Server) handleSuperRemoveMember(w http.ResponseWriter, r *http.Request,
 		err = s.store.RemoveMember(r.Context(), sc, id)
 	}
 	if err != nil {
-		s.storeOrServerError(w, err)
+		s.storeOrServerError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "member.remove", "user", u.Email, nil)
@@ -326,7 +326,7 @@ func (s *Server) renderActAs(w http.ResponseWriter, r *http.Request, a *auth, sc
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, http.StatusOK, "act_as.html", p)
+	s.render(w, r, http.StatusOK, "act_as.html", p)
 }
 
 func (s *Server) mustClients(r *http.Request) []store.Client {
@@ -351,7 +351,7 @@ func (s *Server) handleActAs(w http.ResponseWriter, r *http.Request, a *auth) {
 		return
 	}
 	if err := s.store.SetActing(r.Context(), a.sid, sc.Client().ID); err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	// Recorded as an impersonated action, in the client's own log.
@@ -374,7 +374,7 @@ func (s *Server) handleStopActing(w http.ResponseWriter, r *http.Request, a *aut
 			}
 		}
 		if err := s.store.SetActing(r.Context(), a.sid, 0); err != nil {
-			s.serverError(w, err)
+			s.serverError(w, r, err)
 			return
 		}
 		if sc, err := s.store.Scope(r.Context(), slug); err == nil {
@@ -435,7 +435,7 @@ func (s *Server) domainParam(w http.ResponseWriter, r *http.Request, sc store.Sc
 	id, _ := strconv.ParseInt(r.PathValue("domain"), 10, 64)
 	d, err := s.store.GetDomain(r.Context(), sc, id)
 	if err != nil {
-		s.storeOrServerError(w, err)
+		s.storeOrServerError(w, r, err)
 		return nil, false
 	}
 	return d, true
@@ -459,7 +459,7 @@ func (s *Server) handleDomainAdd(w http.ResponseWriter, r *http.Request, a *auth
 		return
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "domain.add", "domain", d.Host, nil)
@@ -481,7 +481,7 @@ func (s *Server) handleDomainCheck(w http.ResponseWriter, r *http.Request, a *au
 		return
 	}
 	if err := s.store.MarkDomainVerified(r.Context(), sc, d.ID, "dns"); err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "domain.verify", "domain", d.Host, map[string]any{"by": "dns", "check": why})
@@ -504,7 +504,7 @@ func (s *Server) handleDomainVerifyManual(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err := s.store.MarkDomainVerified(r.Context(), sc, d.ID, "manual"); err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "domain.verify", "domain", d.Host, map[string]any{"by": "manual"})
@@ -531,7 +531,7 @@ func (s *Server) handleDomainCanonical(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "domain.canonical", "domain", host, nil)
@@ -557,7 +557,7 @@ func (s *Server) handleDomainDelete(w http.ResponseWriter, r *http.Request, a *a
 		return
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, sc, "domain.delete", "domain", d.Host, nil)
@@ -582,10 +582,10 @@ func (s *Server) renderSuperUsers(w http.ResponseWriter, r *http.Request, a *aut
 	p.Error = errMsg
 	var err error
 	if p.Users, err = s.store.ListUsers(r.Context(), p.Filter); err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, status, "s_users.html", p)
+	s.render(w, r, status, "s_users.html", p)
 }
 
 type superUserPage struct {
@@ -601,7 +601,7 @@ func (s *Server) userParam(w http.ResponseWriter, r *http.Request) (*store.User,
 	id, _ := strconv.ParseInt(r.PathValue("user"), 10, 64)
 	u, err := s.store.GetUser(r.Context(), id)
 	if err != nil {
-		s.storeOrServerError(w, err)
+		s.storeOrServerError(w, r, err)
 		return nil, false
 	}
 	return u, true
@@ -625,10 +625,10 @@ func (s *Server) renderSuperUser(w http.ResponseWriter, r *http.Request, a *auth
 		}
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
-	s.render(w, status, "s_user.html", p)
+	s.render(w, r, status, "s_user.html", p)
 }
 
 // handleUserAction changes another user's account. A platform admin can't
@@ -670,7 +670,7 @@ func (s *Server) handleUserAction(w http.ResponseWriter, r *http.Request, a *aut
 	case "revoke-super":
 		err, code, audit = s.store.SetSuperAdmin(ctx, u.ID, false), "superadmin-gone", "super.revoke"
 	default:
-		s.message(w, http.StatusNotFound, "Not found", "There's nothing here.")
+		s.message(w, r, http.StatusNotFound, "Not found", "There's nothing here.")
 		return
 	}
 	if errors.Is(err, store.ErrConflict) {
@@ -678,7 +678,7 @@ func (s *Server) handleUserAction(w http.ResponseWriter, r *http.Request, a *aut
 		return
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, store.Scope{}, audit, "user", u.Email, nil)
@@ -696,14 +696,14 @@ func (s *Server) handleSuperGrant(w http.ResponseWriter, r *http.Request, a *aut
 		err = s.store.SetSuperAdmin(r.Context(), u.ID, true)
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, store.Scope{}, "super.grant", "user", u.Email, nil)
 	code, err := s.sendInvite(r, u, "You're now a "+s.cfg.PlatformName+" platform administrator",
 		a.user.DisplayName()+" made you a platform administrator. You'll set up an authenticator app when you first sign in.")
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	if code == "invited" {
@@ -724,7 +724,7 @@ func (s *Server) handleSuperRevoke(w http.ResponseWriter, r *http.Request, a *au
 		return
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	s.audit(r, a, store.Scope{}, "super.revoke", "user", u.Email, nil)
@@ -752,7 +752,7 @@ func (s *Server) handleSuperAudit(w http.ResponseWriter, r *http.Request, a *aut
 		p.Clients, err = s.store.ListClients(r.Context())
 	}
 	if err != nil {
-		s.serverError(w, err)
+		s.serverError(w, r, err)
 		return
 	}
 	if more && len(p.Entries) > 0 {
@@ -765,7 +765,7 @@ func (s *Server) handleSuperAudit(w http.ResponseWriter, r *http.Request, a *aut
 		v.Set("before", strconv.FormatInt(p.Entries[len(p.Entries)-1].ID, 10))
 		p.Older = "?" + v.Encode()
 	}
-	s.render(w, http.StatusOK, "s_audit.html", p)
+	s.render(w, r, http.StatusOK, "s_audit.html", p)
 }
 
 // netResolver adapts net.Resolver to Resolver.

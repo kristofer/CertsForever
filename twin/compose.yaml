@@ -1,0 +1,27 @@
+# One twin plus the course telemetry stack, for building and checking the
+# twin locally (scripts/twin-smoke.sh). On the course server, Scaena starts
+# twins itself and points them at the shared stack.
+#
+#   docker compose -f twin/compose.yaml up -d --build
+#   open http://localhost:3000   # Grafana
+#   open http://localhost:8025   # Mailpit
+services:
+  lgtm:
+    image: grafana/otel-lgtm:0.43.0
+    ports:
+      - "127.0.0.1:3000:3000"   # Grafana
+      - "127.0.0.1:3100:3100"   # Loki
+      - "127.0.0.1:9090:9090"   # Prometheus
+
+  twin:
+    build:
+      context: ..
+      dockerfile: twin/Dockerfile
+    image: laurelposts-twin:dev
+    environment:
+      SCAENA_TEAM: local
+      SCAENA_OTLP_ENDPOINT: http://lgtm:4318
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8025:8025"
+    depends_on: [lgtm]

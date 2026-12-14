@@ -1,0 +1,50 @@
+# The twin's Collector: receives the app's traces and metrics over OTLP,
+# tails its JSON log file (each line kept whole as the log body, so LogQL's
+# `| json` works), tags everything with the team, and forwards it all to the
+# course collector at SCAENA_OTLP_ENDPOINT.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:4318
+  filelog:
+    include: [/var/log/laurelposts/app.log]
+    start_at: beginning
+
+processors:
+  batch: {}
+  resource/team:
+    attributes:
+      - key: scaena.team
+        value: ${env:SCAENA_TEAM}
+        action: upsert
+  resource/logs:
+    attributes:
+      - key: service.name
+        value: laurelposts
+        action: upsert
+      - key: deployment.environment.name
+        value: production
+        action: upsert
+
+exporters:
+  otlphttp:
+    endpoint: ${env:SCAENA_OTLP_ENDPOINT}
+
+service:
+  telemetry:
+    logs:
+      level: warn
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [resource/team, batch]
+      exporters: [otlphttp]
+    metrics:
+      receivers: [otlp]
+      processors: [resource/team, batch]
+      exporters: [otlphttp]
+    logs:
+      receivers: [filelog]
+      processors: [resource/logs, resource/team, batch]
+      exporters: [otlphttp]

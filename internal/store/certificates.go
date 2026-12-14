@@ -10,6 +10,13 @@ import (
 	"time"
 
 	"certsforever/internal/certid"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
+	"certsforever/internal/stagehooks"
 )
 
 // Issuer is the client that issued a certificate, as shown on public pages.
@@ -255,7 +262,17 @@ type NotifyFunc func(IssueResult) (*NewEmail, error)
 
 // IssueAndNotify is Issue, also queueing an email for each new certificate
 // when notify is non-nil.
-func (s *Store) IssueAndNotify(ctx context.Context, sc Scope, reqs []IssueRequest, notify NotifyFunc) ([]IssueResult, error) {
+func (s *Store) IssueAndNotify(ctx context.Context, sc Scope, reqs []IssueRequest, notify NotifyFunc) (_ []IssueResult, err error) {
+	ctx, span := otel.Tracer("certsforever/store").Start(ctx, "issue certificates",
+		trace.WithAttributes(attribute.Int("issue.rows", len(reqs)), attribute.Bool("issue.notify", notify != nil)))
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, "issue failed")
+		}
+		span.End()
+	}()
+	ctx = bulkContext(ctx)
 	clientID, err := sc.id()
 	if err != nil {
 		return nil, err
@@ -285,6 +302,7 @@ func (s *Store) IssueAndNotify(ctx context.Context, sc Scope, reqs []IssueReques
 	results := make([]IssueResult, 0, len(reqs))
 
 	for i, r := range reqs {
+		stagehooks.ImportRow(ctx, i)
 		email := strings.TrimSpace(r.Email)
 		name := strings.TrimSpace(r.FullName)
 		slug := strings.ToLower(strings.TrimSpace(r.CourseSlug))

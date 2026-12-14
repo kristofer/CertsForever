@@ -28,7 +28,7 @@ func (s *Server) scoped(h scopedHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sc, err := s.store.Scope(r.Context(), r.PathValue("client"))
 		if err != nil {
-			s.storeError(w, err)
+			s.storeError(w, r, err)
 			return
 		}
 		h(w, r, sc)
@@ -58,7 +58,7 @@ func (s *Server) apiToken(h scopedHandler) http.Handler {
 			return
 		}
 		if err != nil {
-			s.log.Error("api token", "err", err)
+			s.log.ErrorContext(r.Context(), "api token", "err", err)
 			writeJSONError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
@@ -73,7 +73,7 @@ func (s *Server) apiToken(h scopedHandler) http.Handler {
 // actorKey carries a non-user actor name (e.g. an API token) to audit().
 type actorKey struct{}
 
-func (s *Server) storeError(w http.ResponseWriter, err error) {
+func (s *Server) storeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeJSONError(w, http.StatusNotFound, "not found")
@@ -82,7 +82,7 @@ func (s *Server) storeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrConflict), errors.Is(err, store.ErrSuspended):
 		writeJSONError(w, http.StatusConflict, err.Error())
 	default:
-		s.log.Error("admin api", "err", err)
+		s.log.ErrorContext(r.Context(), "admin api", "err", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 	}
 }
@@ -118,7 +118,7 @@ func (c clientJSON) input() store.ClientInput {
 func (s *Server) handleListClients(w http.ResponseWriter, r *http.Request) {
 	list, err := s.store.ListClients(r.Context())
 	if err != nil {
-		s.storeError(w, err)
+		s.storeError(w, r, err)
 		return
 	}
 	if list == nil {
@@ -134,7 +134,7 @@ func (s *Server) handleCreateClient(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := s.store.CreateClient(r.Context(), in.input())
 	if err != nil {
-		s.storeError(w, err)
+		s.storeError(w, r, err)
 		return
 	}
 	sc, _ := s.store.Scope(r.Context(), c.Slug)
@@ -154,7 +154,7 @@ func (s *Server) handleUpdateClient(w http.ResponseWriter, r *http.Request, sc s
 	in.Slug = sc.Client().Slug // the URL decides which client; slugs are immutable
 	c, err := s.store.UpdateClient(r.Context(), in.input())
 	if err != nil {
-		s.storeError(w, err)
+		s.storeError(w, r, err)
 		return
 	}
 	s.audit(r, nil, sc, "client.update", "client", c.Slug, changedFields(in))
@@ -169,7 +169,7 @@ func (s *Server) handleClientStatus(w http.ResponseWriter, r *http.Request, sc s
 		return
 	}
 	if err := s.store.SetClientStatus(r.Context(), sc.Client().Slug, body.Status); err != nil {
-		s.storeError(w, err)
+		s.storeError(w, r, err)
 		return
 	}
 	s.audit(r, nil, sc, "client.status", "client", sc.Client().Slug, map[string]any{"status": body.Status})
@@ -185,7 +185,7 @@ func (s *Server) handleCreateCourse(w http.ResponseWriter, r *http.Request, sc s
 	}
 	id, err := s.store.CreateCourse(r.Context(), sc, c)
 	if err != nil {
-		s.storeError(w, err)
+		s.storeError(w, r, err)
 		return
 	}
 	s.audit(r, nil, sc, "course.save", "course", c.Slug, map[string]any{"title": c.Title})
@@ -196,7 +196,7 @@ func (s *Server) handleCreateCourse(w http.ResponseWriter, r *http.Request, sc s
 func (s *Server) handleListCourses(w http.ResponseWriter, r *http.Request, sc store.Scope) {
 	list, err := s.store.ListCourses(r.Context(), sc)
 	if err != nil {
-		s.storeError(w, err)
+		s.storeError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
@@ -258,7 +258,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request, sc store.S
 	}
 	results, err := s.store.IssueAndNotify(r.Context(), sc, reqs, hook)
 	if err != nil {
-		s.storeError(w, err)
+		s.storeError(w, r, err)
 		return
 	}
 	if notify {
@@ -286,7 +286,7 @@ func (s *Server) handleListCerts(w http.ResponseWriter, r *http.Request, sc stor
 	q := r.URL.Query()
 	certs, _, err := s.store.SearchCertificates(r.Context(), sc, certFilter(q))
 	if err != nil {
-		s.storeError(w, err)
+		s.storeError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, certs)
@@ -295,7 +295,7 @@ func (s *Server) handleListCerts(w http.ResponseWriter, r *http.Request, sc stor
 func (s *Server) handleGetCert(w http.ResponseWriter, r *http.Request, sc store.Scope) {
 	c, err := s.store.GetClientCertificate(r.Context(), sc, r.PathValue("id"))
 	if err != nil {
-		s.storeError(w, err)
+		s.storeError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, c)
@@ -309,7 +309,7 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request, sc store.S
 		return
 	}
 	if err := s.store.Revoke(r.Context(), sc, r.PathValue("id"), body.Reason); err != nil {
-		s.storeError(w, err)
+		s.storeError(w, r, err)
 		return
 	}
 	s.audit(r, nil, sc, "certificate.revoke", "certificate", r.PathValue("id"), map[string]any{"reason": body.Reason})
@@ -337,7 +337,7 @@ func (s *Server) handleNewClaimLink(w http.ResponseWriter, r *http.Request, sc s
 		token, err = s.store.NewClaimLink(r.Context(), sc, r.PathValue("id"))
 	}
 	if err != nil {
-		s.storeError(w, err)
+		s.storeError(w, r, err)
 		return
 	}
 	s.audit(r, nil, sc, "certificate.claim_link", "certificate", r.PathValue("id"), map[string]any{"emailed": notify})
@@ -347,7 +347,7 @@ func (s *Server) handleNewClaimLink(w http.ResponseWriter, r *http.Request, sc s
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request, sc store.Scope) {
 	st, err := s.store.Stats(r.Context(), sc)
 	if err != nil {
-		s.storeError(w, err)
+		s.storeError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, st)

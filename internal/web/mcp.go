@@ -143,22 +143,22 @@ func (s *Server) addMCPReadTools(srv *mcp.Server, sc store.Scope) {
 			out := mcpOverviewOut{Client: mcpClient{Slug: cl.Slug, Name: cl.Name, Status: cl.Status}}
 			o, err := s.store.GetOverview(ctx, sc)
 			if err != nil {
-				return nil, out, s.mcpError(err)
+				return nil, out, s.mcpError(ctx, err)
 			}
 			out.Overview = *o
 			out.Courses, err = s.store.Stats(ctx, sc)
-			return nil, out, s.mcpError(err)
+			return nil, out, s.mcpError(ctx, err)
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: "list_courses", Annotations: mcpRead, Description: "This client's courses, with slugs, titles and skills."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ mcpNoInput) (*mcp.CallToolResult, mcpCoursesOut, error) {
 			c, err := s.store.ListCourses(ctx, sc)
-			return nil, mcpCoursesOut{c}, s.mcpError(err)
+			return nil, mcpCoursesOut{c}, s.mcpError(ctx, err)
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: "list_cohorts", Annotations: mcpRead,
 		Description: "This client's cohorts, newest first, with how many certificates are claimed, public, revoked and still unclaimed."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ mcpNoInput) (*mcp.CallToolResult, mcpCohortsOut, error) {
 			c, err := s.store.ListCohorts(ctx, sc)
-			return nil, mcpCohortsOut{c}, s.mcpError(err)
+			return nil, mcpCohortsOut{c}, s.mcpError(ctx, err)
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: "search_certificates", Annotations: mcpRead,
 		Description: "Search this client's certificates by course, cohort, name/email/ID, status and claimed. Returns one page and the total matching."},
@@ -170,7 +170,7 @@ func (s *Server) addMCPReadTools(srv *mcp.Server, sc store.Scope) {
 			}
 			f.Limit = min(f.Limit, 100)
 			c, n, err := s.store.SearchCertificates(ctx, sc, f)
-			return nil, mcpCertsOut{c, n}, s.mcpError(err)
+			return nil, mcpCertsOut{c, n}, s.mcpError(ctx, err)
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: "cohort_roster", Annotations: mcpRead,
 		Description: "Every certificate in one cohort, with the status of the latest email to each student."},
@@ -178,7 +178,7 @@ func (s *Server) addMCPReadTools(srv *mcp.Server, sc store.Scope) {
 			out := mcpRosterOut{}
 			var err error
 			if out.Certificates, _, err = s.store.SearchCertificates(ctx, sc, store.CertFilter{Course: in.Course, Cohort: in.Cohort}); err != nil {
-				return nil, out, s.mcpError(err)
+				return nil, out, s.mcpError(ctx, err)
 			}
 			if len(out.Certificates) == 0 {
 				return nil, out, errors.New("there's no cohort by that name here")
@@ -188,7 +188,7 @@ func (s *Server) addMCPReadTools(srv *mcp.Server, sc store.Scope) {
 				ids[i] = c.ID
 			}
 			out.EmailStatus, err = s.store.LatestEmailStatus(ctx, sc, ids)
-			return nil, out, s.mcpError(err)
+			return nil, out, s.mcpError(ctx, err)
 		})
 	mcp.AddTool(srv, &mcp.Tool{Name: "get_certificate", Annotations: mcpRead,
 		Description: "One certificate in full: its public URL, view and LinkedIn counts, the emails sent about it and its audit history."},
@@ -204,7 +204,7 @@ func (s *Server) addMCPReadTools(srv *mcp.Server, sc store.Scope) {
 				return nil, nil, errors.New("the CSV has problems: " + err.Error())
 			}
 			p, err := s.store.PreviewIssue(ctx, sc, reqs)
-			return nil, p, s.mcpError(err)
+			return nil, p, s.mcpError(ctx, err)
 		})
 }
 
@@ -214,21 +214,21 @@ func (s *Server) mcpCertificate(ctx context.Context, sc store.Scope, id string) 
 	out := mcpCertOut{}
 	c, err := s.store.GetClientCertificate(ctx, sc, id)
 	if err != nil {
-		return out, s.mcpError(err)
+		return out, s.mcpError(ctx, err)
 	}
 	out.Certificate, out.URL, out.Events = *c, s.certURL(c), map[string]int{}
 	ev, err := s.store.CertificateEvents(ctx, sc, c.ID)
 	if err != nil {
-		return out, s.mcpError(err)
+		return out, s.mcpError(ctx, err)
 	}
 	for k, n := range ev {
 		out.Events[string(k)] = n
 	}
 	if out.Emails, err = s.store.CertificateEmails(ctx, sc, c.ID); err != nil {
-		return out, s.mcpError(err)
+		return out, s.mcpError(ctx, err)
 	}
 	out.History, err = s.store.ListAuditForTarget(ctx, sc, "certificate", c.ID, 50)
-	return out, s.mcpError(err)
+	return out, s.mcpError(ctx, err)
 }
 
 // addMCPWriteTools registers the low-risk write tools. Each is audited
@@ -240,7 +240,7 @@ func (s *Server) addMCPWriteTools(srv *mcp.Server, r *http.Request, sc store.Sco
 		func(ctx context.Context, _ *mcp.CallToolRequest, in mcpNameInput) (*mcp.CallToolResult, mcpNameOut, error) {
 			old, err := s.store.CorrectName(ctx, sc, in.ID, in.Name)
 			if err != nil {
-				return nil, mcpNameOut{}, s.mcpError(err)
+				return nil, mcpNameOut{}, s.mcpError(ctx, err)
 			}
 			out := mcpNameOut{From: old, To: in.Name}
 			if c, err := s.store.GetClientCertificate(ctx, sc, in.ID); err == nil {
@@ -256,7 +256,7 @@ func (s *Server) addMCPWriteTools(srv *mcp.Server, r *http.Request, sc store.Sco
 				return nil, mcpResendOut{}, errors.New("email isn't configured on this server")
 			}
 			if err := s.resendClaimLink(ctx, sc, in.ID); err != nil {
-				return nil, mcpResendOut{}, s.mcpError(err)
+				return nil, mcpResendOut{}, s.mcpError(ctx, err)
 			}
 			s.audit(r, nil, sc, "certificate.claim_link", "certificate", in.ID, map[string]any{"emailed": true, "via": "mcp"})
 			return nil, mcpResendOut{ID: in.ID, Emailed: true}, nil
@@ -269,7 +269,7 @@ func (s *Server) addMCPWriteTools(srv *mcp.Server, r *http.Request, sc store.Sco
 			}
 			sent, skipped, err := s.remindCohort(ctx, sc, in.Course, in.Cohort)
 			if err != nil {
-				return nil, mcpRemindOut{}, s.mcpError(err)
+				return nil, mcpRemindOut{}, s.mcpError(ctx, err)
 			}
 			s.audit(r, nil, sc, "cohort.remind", "cohort", in.Course+"/"+in.Cohort, map[string]any{"sent": sent, "skipped": skipped, "via": "mcp"})
 			return nil, mcpRemindOut{Sent: sent, Skipped: skipped}, nil
@@ -280,7 +280,7 @@ func (s *Server) addMCPWriteTools(srv *mcp.Server, r *http.Request, sc store.Sco
 // Validation and conflict messages pass through; unknown IDs read as "not
 // here"; anything else is logged and reported only as an internal error.
 // Returns nil for a nil err.
-func (s *Server) mcpError(err error) error {
+func (s *Server) mcpError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -290,6 +290,6 @@ func (s *Server) mcpError(err error) error {
 	if errors.Is(err, store.ErrNotFound) {
 		return errors.New("there's no certificate with that ID here")
 	}
-	s.log.Error("mcp", "err", err)
+	s.log.ErrorContext(ctx, "mcp", "err", err)
 	return errors.New("internal error")
 }
