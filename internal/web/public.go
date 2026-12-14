@@ -32,9 +32,14 @@ func (s *Server) loadPublic(w http.ResponseWriter, r *http.Request) (*store.Cert
 		http.Redirect(w, r, target, http.StatusMovedPermanently)
 		return nil, false
 	}
-	c, err := s.store.GetCertificate(r.Context(), id)
+	ctx, cancel := context.WithTimeout(r.Context(), readWait)
+	c, err := s.store.GetCertificate(ctx, id)
+	cancel()
 	if errors.Is(err, store.ErrNotFound) || (err == nil && !c.Public()) {
 		s.notFound(w, r)
+		return nil, false
+	}
+	if s.readerTimeout(w, r, err) {
 		return nil, false
 	}
 	if err != nil {
