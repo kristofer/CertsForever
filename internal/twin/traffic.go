@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -34,6 +35,10 @@ var Profiles = map[string]Profile{
 	"baseline":   {Name: "baseline", VerifyRPS: 2, PageRPS: 5},
 	"graduation": {Name: "graduation", VerifyRPS: 2, PageRPS: 5, ImportRows: 4000, ClickRPS: 3, ClickFor: time.Hour},
 }
+
+// importRetry is how long the program admin waits before uploading a
+// failed graduation import again.
+var importRetry = 60 * time.Second
 
 // maxInFlight bounds concurrent requests, so a hung app can't make the
 // generator grow without limit.
@@ -209,12 +214,39 @@ func (g *Generator) verifyPath() string {
 // randomID returns one of the known certificate IDs.
 func (g *Generator) randomID() string { return g.ids[rand.IntN(len(g.ids))] }
 
-// importCohort uploads one cohort of rows new synthetic graduates with
+// importCohort uploads a cohort as a program admin would, uploading it
+// again every importRetry after a failure until one succeeds, ctx ends
+// (the profile changed) or maxImportAttempts is reached.
+//
+// Parameters: ctx bounds the attempts; rows is the cohort size. Returns
+// the claim-link paths from the successful upload (empty if none
+// succeeded).
+func (g *Generator) importCohort(ctx context.Context, rows int) []string {
+	for attempt := 1; attempt <= maxImportAttempts; attempt++ {
+		paths, status, ok := g.importOnce(ctx, rows)
+		if ok {
+			return paths
+		}
+		slog.InfoContext(ctx, "graduation import failed; retrying", "attempt", attempt, "status", status)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(importRetry):
+		}
+	}
+	return nil
+}
+
+// maxImportAttempts bounds the admin's retries of one import.
+const maxImportAttempts = 1000
+
+// importOnce uploads one cohort of rows new synthetic graduates with
 // notify=true, as a program admin's spreadsheet import would.
 //
 // Parameters: ctx bounds the request; rows is the cohort size. Returns the
-// claim-link paths from the response (empty on any error).
-func (g *Generator) importCohort(ctx context.Context, rows int) []string {
+// claim-link paths from the response, the HTTP status (0 for a transport
+// error), and whether the upload succeeded.
+func (g *Generator) importOnce(ctx context.Context, rows int) ([]string, int, bool) {
 	var csv bytes.Buffer
 	csv.WriteString("email,full_name,course,cohort,completed_on\n")
 	nonce, today := time.Now().UnixNano(), time.Now().UTC().Format("2006-01-02")
@@ -226,21 +258,21 @@ func (g *Generator) importCohort(ctx context.Context, rows int) []string {
 	req, err := http.NewRequestWithContext(ctx, "POST",
 		g.base+"/admin/api/clients/"+url.PathEscape(g.program)+"/import?notify=true", &csv)
 	if err != nil {
-		return nil
+		return nil, 0, false
 	}
 	req.Header.Set("Content-Type", "text/csv")
 	req.Header.Set("Authorization", "Bearer "+g.adminToken)
 	req.Header.Set("User-Agent", "laurelposts-traffic/1")
 	resp, err := (&http.Client{Timeout: 10 * time.Minute}).Do(req)
 	if err != nil {
-		return nil
+		return nil, 0, false
 	}
 	defer resp.Body.Close()
 	var issued []struct {
 		ClaimURL string `json:"claim_url"`
 	}
 	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&issued) != nil {
-		return nil
+		return nil, resp.StatusCode, false
 	}
 	var paths []string
 	for _, it := range issued {
@@ -248,7 +280,7 @@ func (g *Generator) importCohort(ctx context.Context, rows int) []string {
 			paths = append(paths, u.Path)
 		}
 	}
-	return paths
+	return paths, resp.StatusCode, true
 }
 
 // ControlHandler serves GET /profile ({"name":"baseline"}) and PUT
