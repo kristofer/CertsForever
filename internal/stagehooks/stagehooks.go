@@ -10,6 +10,7 @@ package stagehooks
 
 import (
 	"context"
+	"database/sql"
 	"sync/atomic"
 )
 
@@ -17,6 +18,9 @@ import (
 type Hooks struct {
 	// ImportRow runs inside the issuing transaction before each row.
 	ImportRow func(ctx context.Context, row int)
+	// ReaderPool receives the store's reader pool once, when the store
+	// opens.
+	ReaderPool func(db *sql.DB)
 }
 
 // current holds the active hooks; nil means none.
@@ -38,5 +42,14 @@ func Set(h Hooks) (restore func()) {
 func ImportRow(ctx context.Context, row int) {
 	if h := current.Load(); h != nil && h.ImportRow != nil {
 		h.ImportRow(ctx, row)
+	}
+}
+
+// ReaderPool runs the ReaderPool hook, if one is installed.
+//
+// Parameters: db is the store's pool of reader connections.
+func ReaderPool(db *sql.DB) {
+	if h := current.Load(); h != nil && h.ReaderPool != nil {
+		h.ReaderPool(db)
 	}
 }

@@ -319,6 +319,10 @@ func deliveryContext(ctx context.Context, it *store.OutboxItem) (context.Context
 // meter is the outbox's OpenTelemetry meter.
 func meter() metric.Meter { return otel.Meter("certsforever/outbox") }
 
+// statsTimeout bounds the queue gauges' database read when metrics are
+// collected.
+const statsTimeout = 2 * time.Second
+
 // countDelivery adds one to outbox.deliveries for the given outcome.
 //
 // Parameters: ctx is the delivery context; outcome is "sent", "retry" or
@@ -335,7 +339,8 @@ func countDelivery(ctx context.Context, outcome string) {
 
 // registerMetrics reports the queue as two gauges, outbox.queue.depth and
 // outbox.queue.oldest_age (seconds; 0 when empty), read when metrics are
-// collected.
+// collected. If the read takes over statsTimeout or fails, those two
+// gauges are left out of that collection and the rest still export.
 //
 // Returns the registration (call Unregister to stop) or an error if an
 // instrument can't be created.
@@ -352,9 +357,14 @@ func (w *Worker) registerMetrics() (metric.Registration, error) {
 		return nil, err
 	}
 	return m.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
+		// A callback error drops every metric of the collection, so a busy
+		// or failing database costs only these two gauges.
+		ctx, cancel := context.WithTimeout(ctx, statsTimeout)
+		defer cancel()
 		n, oldest, err := w.Queue.st.OutboxStats(ctx)
 		if err != nil {
-			return err
+			w.Log.Warn("outbox queue gauges skipped", "err", err)
+			return nil
 		}
 		o.ObserveInt64(depth, int64(n))
 		secs := 0.0

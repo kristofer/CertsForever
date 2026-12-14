@@ -33,3 +33,8 @@ func TestNilFieldStaysNoOp(t *testing.T) {
 	defer Set(Hooks{})()
 	ImportRow(context.Background(), 0) // must not panic
 }
+
+func TestReaderPoolHookNoOp(t *testing.T) {
+	defer Set(Hooks{})()
+	ReaderPool(nil) // must not panic
+}

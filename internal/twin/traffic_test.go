@@ -18,6 +18,7 @@ type fakeApp struct {
 	verify, page, claim, other int
 	imports                    []string // CSV bodies
 	auth                       []string
+	failImports                int // answer this many imports 503 first; -1 for all
 }
 
 func (f *fakeApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +35,13 @@ func (f *fakeApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		f.imports = append(f.imports, string(body))
 		f.auth = append(f.auth, r.Header.Get("Authorization"))
+		if f.failImports != 0 {
+			if f.failImports > 0 {
+				f.failImports--
+			}
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
 		lines := strings.Count(strings.TrimSpace(string(body)), "\n")
 		out := make([]map[string]string, lines)
 		for i := range out {
@@ -185,5 +193,58 @@ func TestLightProfile(t *testing.T) {
 	g := NewGenerator("http://127.0.0.1:1", nil, "", "prog01", "c001")
 	if err := g.SetProfile("light"); err != nil {
 		t.Fatalf("SetProfile(light) = %v", err)
+	}
+}
+
+func TestGraduationImportRetries(t *testing.T) {
+	old := importRetry
+	importRetry = 50 * time.Millisecond
+	defer func() { importRetry = old }()
+	app := &fakeApp{failImports: 2}
+	srv := httptest.NewServer(app)
+	defer srv.Close()
+	g := NewGenerator(srv.URL, []string{"PAA-AAAAAAAAAA"}, "tok123", "prog01", "c001")
+	p := g.Profiles["graduation"]
+	p.ImportRows = 5
+	g.Profiles["graduation"] = p
+	g.SetProfile("graduation")
+	ctx, cancel := context.WithTimeout(context.Background(), 1300*time.Millisecond)
+	defer cancel()
+	go g.Run(ctx)
+	time.Sleep(time.Second)
+	if _, _, _, n := app.counts(); n != 3 {
+		t.Fatalf("imports after 1 s = %d, want 3 (two failures, then success)", n)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if _, _, _, n := app.counts(); n != 3 {
+		t.Fatalf("imports kept going after success: %d", n)
+	}
+}
+
+func TestImportRetryStopsOnProfileChange(t *testing.T) {
+	old := importRetry
+	importRetry = 50 * time.Millisecond
+	defer func() { importRetry = old }()
+	app := &fakeApp{failImports: -1}
+	srv := httptest.NewServer(app)
+	defer srv.Close()
+	g := NewGenerator(srv.URL, []string{"PAA-AAAAAAAAAA"}, "tok123", "prog01", "c001")
+	g.SetProfile("graduation")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	go g.Run(ctx)
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if _, _, _, n := app.counts(); n >= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	g.SetProfile("baseline")
+	time.Sleep(50 * time.Millisecond)
+	_, _, _, before := app.counts()
+	time.Sleep(300 * time.Millisecond)
+	if _, _, _, after := app.counts(); after != before || before < 2 {
+		t.Fatalf("imports before=%d after=%d; want ≥2 then no more", before, after)
 	}
 }
