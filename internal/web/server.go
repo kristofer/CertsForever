@@ -282,6 +282,10 @@ func securityHeaders(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		if strings.HasPrefix(r.URL.Path, "/claim/") || (strings.HasPrefix(r.URL.Path, "/login/") && r.URL.Path != "/login/totp") {
+			h.Set("Referrer-Policy", "origin")
+			h.Set("Cache-Control", "no-store")
+		}
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Content-Security-Policy",
 			"default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "+
@@ -399,6 +403,7 @@ func (s *Server) issuerBase(c *store.Certificate) base {
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, page string, data any) {
+	w.Header().Set("Cache-Control", "no-store")
 	var buf bytes.Buffer
 	if err := s.pages[page].ExecuteTemplate(&buf, "layout", data); err != nil {
 		s.log.ErrorContext(r.Context(), "render", "page", page, "err", err)

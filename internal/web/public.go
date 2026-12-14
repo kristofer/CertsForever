@@ -110,7 +110,7 @@ func (s *Server) handleOGImage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.track(r, c.ID, store.EventOGImage)
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("Cache-Control", "public, no-cache")
 	w.Write(png)
 }
 

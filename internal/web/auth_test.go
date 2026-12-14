@@ -182,8 +182,11 @@ func TestSignInWithEmailLink(t *testing.T) {
 		}
 		// Regression: with "no-referrer", Chrome posts "Origin: null" and
 		// the same-origin check blocks every real sign-in.
-		if rp := resp.Header.Get("Referrer-Policy"); rp != "same-origin" {
-			t.Fatalf("confirm page Referrer-Policy = %q, want same-origin", rp)
+		if rp := resp.Header.Get("Referrer-Policy"); rp != "origin" {
+			t.Fatalf("confirm page Referrer-Policy = %q, want origin", rp)
+		}
+		if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
+			t.Fatalf("confirm page Cache-Control = %q, want no-store", cc)
 		}
 	}
 	b.origin = "null"
@@ -218,6 +221,8 @@ func TestSignInWithEmailLink(t *testing.T) {
 	}
 	if resp, page := b.get("/admin/zcw"); resp.StatusCode != 200 || !strings.Contains(page, "Zip Code Wilmington") {
 		t.Fatalf("console: %d", resp.StatusCode)
+	} else if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("console Cache-Control = %q, want no-store", cc)
 	}
 
 	// Sign out ends the session.
