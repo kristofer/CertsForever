@@ -4,8 +4,8 @@ go 1.27.0
 
 require (
 	github.com/XSAM/otelsql v0.44.0
-	github.com/mattn/go-sqlite3 v1.14.24
-	github.com/modelcontextprotocol/go-sdk v1.8.0
+	github.com/mattn/go-sqlite3 v1.14.53
+	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/oklog/ulid/v2 v2.1.2
 	github.com/prometheus/client_golang v1.25.0
 	go.opentelemetry.io/contrib/bridges/prometheus v0.73.0
@@ -17,7 +17,7 @@ require (
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/sdk/metric v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
-	golang.org/x/image v0.47.0
+	golang.org/x/image v0.48.0
 )
 
 require (
