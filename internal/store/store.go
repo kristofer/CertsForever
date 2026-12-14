@@ -22,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"certsforever/internal/stagehooks"
+
 	"github.com/XSAM/otelsql"
 	_ "github.com/mattn/go-sqlite3"
 	"go.opentelemetry.io/otel/attribute"
@@ -116,12 +118,20 @@ func OpenWithOptions(ctx context.Context, path string, opts Options) (*Store, er
 		return nil, fmt.Errorf("open readers %s: %w", path, err)
 	}
 	s.rdb = rdb
+	stagehooks.ReaderPool(rdb)
 	if err := s.registerPoolMetrics(); err != nil {
 		wdb.Close()
 		rdb.Close()
 		return nil, err
 	}
 	return s, nil
+}
+
+// ReaderStats reports the reader pool's statistics.
+//
+// Returns the pool's current sql.DBStats.
+func (s *Store) ReaderStats() sql.DBStats {
+	return s.rdb.Stats()
 }
 
 // sqliteAttrs marks every span and metric from the database as SQLite.
