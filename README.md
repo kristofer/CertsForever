@@ -5,9 +5,79 @@ students: a permanent public page per certificate, one-click "Add to LinkedIn
 profile", a generated share image, and referral tracking back to the program
 site.
 
-Design, schema and routes are in [DESIGN.md](DESIGN.md). The path to a
+The [system intent](#system-intent) describes the problem and intended
+certificate lifecycle. The original scaffold design, schema and routes are in
+[DESIGN.md](DESIGN.md). The path to a
 multi-client production service is [docs/PRODUCTION_PLAN.md](docs/PRODUCTION_PLAN.md);
 operations are in [docs/RUNBOOK.md](docs/RUNBOOK.md).
+
+## System intent
+
+Students need evidence of a completed course that remains useful after the
+course ends and can be shared with an employer without depending on a social
+network to host the record. CertsForever is a registry and publishing service
+for those records: the school attests to completion, the student decides
+whether to publish, and anyone with a public link can check the result.
+It does not determine whether a student passed; it relies on the issuer's
+completion records.
+
+### System context
+
+```text
+School / client admin -- course and completed-student roster --> CertsForever
+                                                               |  registry
+Student <---------------- private claim link (email or issuer) --+
+Student ----------------- publish / unpublish ------------------>|
+Student ----------------- share public link --> LinkedIn / résumé
+Employer / verifier ----- public link or certificate ID ------->|
+Employer / verifier <---- certificate and current status -------+
+Platform admin ---------- operates service and backups --------->|
+```
+
+CertsForever serves multiple schools (clients). Each school manages its own
+courses, students, designs and certificates; client administrators must not
+be able to manage another school's data. Platform administrators operate the
+service and may act for a client with an audit trail. LinkedIn is a sharing
+destination, not the source of the credential.
+
+### Certificate lifecycle
+
+```text
+Issuer records completion
+          |
+          v
+    active, private <---- unpublish ---- active, public
+          |                                  ^
+          +----------- publish --------------+
+          |                                  |
+       revoke                              revoke
+          v                                  v
+    revoked, private                    revoked, public
+    (not publicly shown)                (shown as revoked)
+```
+
+### Intended behavior
+
+- An authorized issuer registers a course and imports completed students.
+  Issuance creates one certificate per student and cohort; repeating an
+  import should not create duplicates. The certificate records the course
+  and recipient details and the design used at issue.
+- A new certificate is private. The student receives a private claim link
+  and can publish or unpublish an active certificate. A replacement claim
+  link invalidates the old one; the claim link is not the public URL.
+- A public certificate has a stable ID and URL for sharing and verification.
+  Its page identifies the issuer, recipient and course and distinguishes an
+  active certificate from a revoked one. Private and unknown certificates
+  are not exposed through public lookup.
+- An issuer can correct a recipient's name without changing the link, or
+  revoke a certificate issued in error. Revocation is not a deletion: a
+  public revoked certificate remains visible as revoked, never as valid.
+  A private revoked certificate remains private.
+- The long-term goal is for links and records to outlive individual courses
+  and remain available even if a client is suspended. This depends on
+  continued operation, domain control, and recoverable backups; it is not a
+  guarantee against service or data loss. See the [runbook](docs/RUNBOOK.md)
+  for backup, restore and domain responsibilities.
 
 ## Run it with Docker
 
