@@ -3,9 +3,9 @@
 > Draft for legal and operational review before publication. Replace the
 > bracketed details and confirm that they match the service's arrangements.
 
-**Effective date:** [effective date]  
-**Service operator:** [legal name and address]  
-**Contact:** [contact email or other contact details]
+- **Effective date:** [effective date]
+- **Service operator:** [legal name and address]
+- **Contact:** [contact email or other contact details]
 
 These Terms of Service ("Terms") govern use of CertsForever (the "Service"),
 operated by the entity identified above ("we", "us", or "our"). By accessing

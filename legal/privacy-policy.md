@@ -3,9 +3,9 @@
 > Draft for legal and operational review before publication. Replace the
 > bracketed details and confirm that deployed practices match this policy.
 
-**Effective date:** [effective date]  
-**Service operator:** [legal name and address]  
-**Privacy contact:** [privacy contact email or other contact details]
+- **Effective date:** [effective date]
+- **Service operator:** [legal name and address]
+- **Privacy contact:** [privacy contact email or other contact details]
 
 This Privacy Policy explains how the operator of CertsForever ("we", "us",
 or "our") handles personal information when schools and other organizations
