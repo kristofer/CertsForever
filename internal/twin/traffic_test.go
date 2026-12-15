@@ -16,6 +16,7 @@ import (
 type fakeApp struct {
 	mu                         sync.Mutex
 	verify, page, claim, other int
+	published                  int      // claim forms posted with visibility=public
 	imports                    []string // CSV bodies
 	auth                       []string
 	failImports                int // answer this many imports 503 first; -1 for all
@@ -29,6 +30,10 @@ func (f *fakeApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.verify++
 	case strings.HasPrefix(r.URL.Path, "/c/"):
 		f.page++
+	case r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/claim/"):
+		if r.FormValue("visibility") == "public" {
+			f.published++
+		}
 	case strings.HasPrefix(r.URL.Path, "/claim/"):
 		f.claim++
 	case r.Method == "POST" && r.URL.Path == "/admin/api/clients/prog01/import" && r.URL.Query().Get("notify") == "true":
@@ -82,8 +87,38 @@ func runFor(t *testing.T, profile string, d time.Duration, tweak func(*Generator
 func TestBaselineRates(t *testing.T) {
 	app := runFor(t, "baseline", 2*time.Second, nil)
 	verify, page, _, imports := app.counts()
-	if verify < 2 || verify > 6 || page < 5 || page > 15 || imports != 0 {
-		t.Fatalf("verify=%d page=%d imports=%d; want ~4, ~10, 0", verify, page, imports)
+	if verify < 2 || verify > 6 || page < 5 || page > 15 || imports != 1 {
+		t.Fatalf("verify=%d page=%d imports=%d; want ~4, ~10, 1", verify, page, imports)
+	}
+}
+
+// TestBaselinePublishes checks ordinary traffic has graduates opening
+// their claim page and then making the certificate public.
+func TestBaselinePublishes(t *testing.T) {
+	app := runFor(t, "baseline", 2*time.Second, func(g *Generator) {
+		p := g.Profiles["baseline"]
+		p.PublishRPS = 5
+		g.Profiles["baseline"] = p
+	})
+	_, _, claim, imports := app.counts()
+	if imports != 1 || strings.Count(strings.TrimSpace(app.imports[0]), "\n") != 200 {
+		t.Fatalf("%d imports, want one of 200 rows", imports)
+	}
+	if app.published < 5 || app.published > 12 || claim < app.published {
+		t.Fatalf("published=%d claim pages=%d; want ~9, each after its page", app.published, claim)
+	}
+}
+
+// TestOnlyBaselinePublishes pins which profiles have graduates publishing.
+func TestOnlyBaselinePublishes(t *testing.T) {
+	for name, p := range Profiles {
+		want := 0.0
+		if name == "baseline" {
+			want = 0.2
+		}
+		if p.PublishRPS != want {
+			t.Errorf("%s: PublishRPS = %v, want %v", name, p.PublishRPS, want)
+		}
 	}
 }
 
@@ -240,7 +275,7 @@ func TestImportRetryStopsOnProfileChange(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	g.SetProfile("baseline")
+	g.SetProfile("light")
 	time.Sleep(50 * time.Millisecond)
 	_, _, _, before := app.counts()
 	time.Sleep(300 * time.Millisecond)

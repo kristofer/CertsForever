@@ -55,7 +55,10 @@ input after the twin starts.
 The image is built with 40 programs (`prog01`…`prog40`, ID prefixes `PAA`…),
 300 courses and 60,000 synthetic certificates (`cmd/twinseed`, about 5 s).
 The `graduation` profile imports a 4,000-row cohort into `prog01` with email
-on, then has graduates click their claim links (`cmd/twintraffic`).
+on, then has graduates click their claim links (`cmd/twintraffic`). The
+`baseline` profile imports a 200-row cohort when it starts, then has a
+graduate open their claim page and make the certificate public about every
+5 seconds.
 
 ## Measured (Dec 11, 2026, Apple silicon, Docker Desktop)
 

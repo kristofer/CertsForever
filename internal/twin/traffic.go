@@ -24,20 +24,22 @@ type Profile struct {
 	ImportRows int           // >0: one cohort import of this many rows when the profile starts
 	ClickRPS   float64       // claim-link clicks per second after the import
 	ClickFor   time.Duration // how long graduates keep clicking
+	PublishRPS float64       // after the import: graduates per second who make their certificate public
 }
 
 // Profiles are the built-in traffic shapes. The 4,000-row graduation
 // import comes from scenario S1; the rates are starting values to tune in
-// the dry session.
+// the dry session. Baseline's small import supplies the claim links its
+// graduates publish from.
 var Profiles = map[string]Profile{
 	"off":        {Name: "off"},
 	"light":      {Name: "light", VerifyRPS: 0.5, PageRPS: 1}, // staging
-	"baseline":   {Name: "baseline", VerifyRPS: 2, PageRPS: 5},
+	"baseline":   {Name: "baseline", VerifyRPS: 2, PageRPS: 5, ImportRows: 200, PublishRPS: 0.2},
 	"graduation": {Name: "graduation", VerifyRPS: 2, PageRPS: 5, ImportRows: 4000, ClickRPS: 3, ClickFor: time.Hour},
 }
 
 // importRetry is how long the program admin waits before uploading a
-// failed graduation import again.
+// failed cohort import again.
 var importRetry = 60 * time.Second
 
 // maxInFlight bounds concurrent requests, so a hung app can't make the
@@ -66,7 +68,7 @@ type Generator struct {
 //
 // Parameters: base is the app's origin (http://host:port); ids are
 // existing certificate IDs to look up; adminToken authorises imports;
-// program and course name where graduation imports go. Returns the
+// program and course name where cohort imports go. Returns the
 // generator.
 func NewGenerator(base string, ids []string, adminToken, program, course string) *Generator {
 	profiles := make(map[string]Profile, len(Profiles))
@@ -134,37 +136,43 @@ func (g *Generator) Run(ctx context.Context) {
 // Parameters: ctx ends the profile; p is the shape to send.
 func (g *Generator) runProfile(ctx context.Context, p Profile) {
 	var wg sync.WaitGroup
-	start := func(rps float64, until time.Time, next func() string) {
+	start := func(rps float64, until time.Time, visit func(context.Context)) {
 		wg.Add(1)
-		go func() { defer wg.Done(); g.stream(ctx, rps, until, next) }()
+		go func() { defer wg.Done(); g.stream(ctx, rps, until, visit) }()
 	}
 	if p.VerifyRPS > 0 && len(g.ids) > 0 {
-		start(p.VerifyRPS, time.Time{}, g.verifyPath)
+		start(p.VerifyRPS, time.Time{}, func(ctx context.Context) { g.get(ctx, g.verifyPath()) })
 	}
 	if p.PageRPS > 0 && len(g.ids) > 0 {
-		start(p.PageRPS, time.Time{}, func() string { return "/c/" + g.randomID() })
+		start(p.PageRPS, time.Time{}, func(ctx context.Context) { g.get(ctx, "/c/"+g.randomID()) })
 	}
 	if p.ImportRows > 0 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			claims := g.importCohort(ctx, p.ImportRows)
-			if len(claims) > 0 && p.ClickRPS > 0 {
-				g.stream(ctx, p.ClickRPS, time.Now().Add(p.ClickFor),
-					func() string { return claims[rand.IntN(len(claims))] })
+			if len(claims) == 0 {
+				return
+			}
+			claim := func() string { return claims[rand.IntN(len(claims))] }
+			if p.ClickRPS > 0 {
+				g.stream(ctx, p.ClickRPS, time.Now().Add(p.ClickFor), func(ctx context.Context) { g.get(ctx, claim()) })
+			}
+			if p.PublishRPS > 0 {
+				g.stream(ctx, p.PublishRPS, time.Time{}, func(ctx context.Context) { g.publish(ctx, claim()) })
 			}
 		}()
 	}
 	wg.Wait()
 }
 
-// stream sends GET requests to next() at rps until ctx ends or until
-// passes (zero means no end). Each request runs in its own goroutine,
+// stream starts a visit rps times a second until ctx ends or until
+// passes (zero means no end). Each visit runs in its own goroutine,
 // bounded by maxInFlight, so a slow app doesn't slow the arrival rate.
 //
 // Parameters: ctx ends the stream; rps is the rate; until is the end time
-// or zero; next returns the path for each request.
-func (g *Generator) stream(ctx context.Context, rps float64, until time.Time, next func() string) {
+// or zero; visit makes one synthetic user's requests.
+func (g *Generator) stream(ctx context.Context, rps float64, until time.Time, visit func(context.Context)) {
 	tick := time.NewTicker(time.Duration(float64(time.Second) / rps))
 	defer tick.Stop()
 	for {
@@ -177,7 +185,7 @@ func (g *Generator) stream(ctx context.Context, rps float64, until time.Time, ne
 			}
 			select {
 			case g.inFlight <- struct{}{}:
-				go func(path string) { defer func() { <-g.inFlight }(); g.get(ctx, path) }(next())
+				go func() { defer func() { <-g.inFlight }(); visit(ctx) }()
 			default: // saturated: this synthetic user gives up
 			}
 		}
@@ -192,6 +200,28 @@ func (g *Generator) get(ctx context.Context, path string) {
 	if err != nil {
 		return
 	}
+	g.send(req)
+}
+
+// publish is one graduate opening their claim page and making the
+// certificate public.
+//
+// Parameters: ctx bounds both requests; path is the claim link's path.
+func (g *Generator) publish(ctx context.Context, path string) {
+	g.get(ctx, path)
+	form := url.Values{"visibility": {"public"}}
+	req, err := http.NewRequestWithContext(ctx, "POST", g.base+path, strings.NewReader(form.Encode()))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	g.send(req)
+}
+
+// send makes one synthetic user's request and discards the response.
+//
+// Parameters: req is the request.
+func (g *Generator) send(req *http.Request) {
 	req.Header.Set("User-Agent", "laurelposts-traffic/1")
 	resp, err := g.client.Do(req)
 	if err != nil {
@@ -227,7 +257,7 @@ func (g *Generator) importCohort(ctx context.Context, rows int) []string {
 		if ok {
 			return paths
 		}
-		slog.InfoContext(ctx, "graduation import failed; retrying", "attempt", attempt, "status", status)
+		slog.InfoContext(ctx, "cohort import failed; retrying", "attempt", attempt, "status", status)
 		select {
 		case <-ctx.Done():
 			return nil
