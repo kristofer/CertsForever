@@ -322,10 +322,6 @@ func (s *Server) handleLoginLink(w http.ResponseWriter, r *http.Request) {
 	p := loginPage{base: s.platformBase(), ConfirmUser: u, Token: r.PathValue("token")}
 	p.NoIndex = true
 	w.Header().Set("Cache-Control", "no-store")
-	// same-origin (not no-referrer): the token never leaves for another site,
-	// and browsers still send a real Origin on the form post. With
-	// no-referrer, Chrome sends "Origin: null" and sign-in would be blocked.
-	w.Header().Set("Referrer-Policy", "same-origin")
 	s.render(w, r, http.StatusOK, "login_confirm.html", p)
 }
 

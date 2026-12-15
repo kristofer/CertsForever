@@ -162,6 +162,9 @@ func TestCertificateLifecycle(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(body, "Publish my certificate") {
 		t.Fatalf("claim page: %d", resp.StatusCode)
 	}
+	if resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("Referrer-Policy") != "origin" {
+		t.Fatalf("claim headers: %v", resp.Header)
+	}
 	resp, _ = h.do("POST", claimPath, url.Values{"visibility": {"public"}}.Encode(),
 		"application/x-www-form-urlencoded", false)
 	if resp.StatusCode != http.StatusSeeOther {
@@ -172,6 +175,9 @@ func TestCertificateLifecycle(t *testing.T) {
 	resp, body = h.do("GET", "/c/"+id, "", "", false)
 	if resp.StatusCode != 200 {
 		t.Fatalf("public cert page: %d", resp.StatusCode)
+	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("public cert Cache-Control = %q, want no-store", cc)
 	}
 	for _, want := range []string{"Ada Lovelace", "Java Full-Stack Developer", `property="og:image"`,
 		"/c/" + id + "/og.png", "Verified certificate issued by Zip Code Wilmington", "Spring", "A coding school."} {
@@ -190,6 +196,22 @@ func TestCertificateLifecycle(t *testing.T) {
 	resp, _ = h.do("GET", "/c/"+id+"/og.png", "", "", false)
 	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/png" {
 		t.Errorf("og image: %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "public, no-cache" {
+		t.Errorf("og image Cache-Control = %q, want public, no-cache", cc)
+	}
+	resp, _ = h.do("POST", claimPath, url.Values{"visibility": {"private"}}.Encode(),
+		"application/x-www-form-urlencoded", false)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("make private: %d", resp.StatusCode)
+	}
+	if resp, _ = h.do("GET", "/c/"+id+"/og.png", "", "", false); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("private image revalidation: %d", resp.StatusCode)
+	}
+	resp, _ = h.do("POST", claimPath, url.Values{"visibility": {"public"}}.Encode(),
+		"application/x-www-form-urlencoded", false)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("republish: %d", resp.StatusCode)
 	}
 	resp, body = h.do("GET", "/c/"+id+"/credential.json", "", "", false)
 	if resp.StatusCode != 200 || !strings.Contains(body, `"status": "active"`) {

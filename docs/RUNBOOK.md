@@ -356,6 +356,22 @@ and sign-in tokens are never logged (paths are shown as `/claim/…` and
 In development without SMTP, emails, *including sign-in links*, are written
 to the log. Production never does this.
 
+The application cannot control logs at a reverse proxy, CDN, load balancer,
+hosting provider, or telemetry collector. Disable access logging there, or
+redact the complete request target for `/login/*` and `/claim/*` (including
+query strings) and redact `Referer` headers on all requests. Apply this to
+every layer and verify the resulting logs with test links; do not record the
+test credentials. The supplied Caddy configuration does not enable access
+logs. Do not enable them without equivalent redaction.
+
+Claim links remain valid for managing visibility until replaced. If a link is
+exposed, resend it from the certificate's console page to invalidate the old
+link. Sign-in links are single-use and expire; request a new one if needed.
+After upgrading the image cache policy, purge existing cached `/c/*/og.png`
+responses from any CDN or proxy: old copies may otherwise remain fresh under
+the previous 24-hour policy. Third-party downloads and caches outside your
+control cannot be recalled.
+
 ## 9. Releases and CI
 
 - **Every push and PR** runs `.github/workflows/ci.yml`:

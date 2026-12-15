@@ -96,12 +96,23 @@ func TestClaimTokenNotInRequestLog(t *testing.T) {
 	logs := &syncBuffer{}
 	h := newHarnessWith(t, &harnessOpts{logOut: logs})
 	h.do("GET", "/claim/secret-token", "", "", false)
+	h.do("GET", "/login/secret-token", "", "", false)
 	if strings.Contains(logs.raw(), "secret-token") {
 		t.Fatalf("token leaked into logs: %s", logs.raw())
 	}
 	for _, l := range logs.lines(t) {
-		if l["msg"] == "http" && l["path"] != "/claim/…" {
-			t.Fatalf("path = %v, want /claim/…", l["path"])
+		if l["msg"] == "http" && l["path"] != "/claim/…" && l["path"] != "/login/…" {
+			t.Fatalf("path = %v, want redacted claim or login path", l["path"])
+		}
+	}
+}
+
+func TestTokenResponseHeaders(t *testing.T) {
+	h := newHarness(t)
+	for _, path := range []string{"/claim/invalid", "/claim/invalid/linkedin/add", "/login/invalid"} {
+		resp, _ := h.do("GET", path, "", "", false)
+		if resp.Header.Get("Referrer-Policy") != "origin" || resp.Header.Get("Cache-Control") != "no-store" {
+			t.Errorf("%s headers: %v", path, resp.Header)
 		}
 	}
 }
