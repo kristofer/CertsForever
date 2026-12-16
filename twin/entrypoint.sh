@@ -28,6 +28,11 @@ for _ in $(seq 1 60); do
   curl -fsS http://127.0.0.1:8080/readyz >/dev/null 2>&1 && break
   sleep 1
 done
+# The traffic asks for the certificates in this twin's own data, which it
+# may have kept from an earlier image: IDs are random, so the list built
+# into this image can name certificates the twin has never had.
+sqlite3 -readonly /data/certs.db \
+  "SELECT id FROM certificates WHERE visibility = 'public'" > /seed/ids.txt
 # localhost is the platform host (CERTS_BASE_URL), so synthetic requests take
 # the same path through the app as real ones (no custom-domain lookup).
 twintraffic -base http://localhost:8080 -ids /seed/ids.txt \

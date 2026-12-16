@@ -54,6 +54,10 @@ input after the twin starts.
 
 The image is built with 40 programs (`prog01`…`prog40`, ID prefixes `PAA`…),
 300 courses and 60,000 synthetic certificates (`cmd/twinseed`, about 5 s).
+A twin keeps its data when the image is rebuilt, and certificate IDs are
+random, so the entrypoint rewrites `/seed/ids.txt`, the list the traffic
+asks for, from `/data/certs.db` at every start. To check that against a built
+image: `go test -tags docker -run TestTrafficAsks ./internal/twin/`.
 The `graduation` profile imports a 4,000-row cohort into `prog01` with email
 on, then has graduates click their claim links (`cmd/twintraffic`). The
 `baseline` profile imports a 200-row cohort when it starts, then has a
