@@ -27,10 +27,9 @@ type Profile struct {
 	PublishRPS float64       // after the import: graduates per second who make their certificate public
 }
 
-// Profiles are the built-in traffic shapes. The 4,000-row graduation
-// import comes from scenario S1; the rates are starting values to tune in
-// the dry session. Baseline's small import supplies the claim links its
-// graduates publish from.
+// Profiles are the built-in traffic shapes. The rates are starting values
+// to tune. Baseline's small import supplies the claim links its graduates
+// publish from.
 var Profiles = map[string]Profile{
 	"off":        {Name: "off"},
 	"light":      {Name: "light", VerifyRPS: 0.5, PageRPS: 1}, // staging
